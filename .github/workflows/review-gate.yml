@@ -35,7 +35,7 @@ jobs:
       issues: write
       statuses: write
     steps:
-      - uses: NoahJenkins/.github@ae1d7fb9e465587524db10332f390d6abe1c7d37 # v1.1.0
+      - uses: NoahJenkins/.github@9a08e157b33ce9e8099c1d697b48dc745321de6e # v1.1.1
         with:
           mode: gate
           pr-number: ${{ github.event.pull_request.number || inputs.pr }}
@@ -57,7 +57,7 @@ jobs:
       statuses: write
       actions: write
     steps:
-      - uses: NoahJenkins/.github@ae1d7fb9e465587524db10332f390d6abe1c7d37 # v1.1.0
+      - uses: NoahJenkins/.github@9a08e157b33ce9e8099c1d697b48dc745321de6e # v1.1.1
         with:
           mode: sweep
           github-token: ${{ github.token }}
