@@ -46,7 +46,7 @@ ALLOWED_WORKFLOW_USES = re.compile(
     r"^(?:actions/\S+|github/\S+|NoahJenkins/\.github@[0-9a-f]{40})$"
 )
 REVIEW_GATE_PIN = (
-    "NoahJenkins/.github@ae1d7fb9e465587524db10332f390d6abe1c7d37 # v1.1.0"
+    "NoahJenkins/.github@9a08e157b33ce9e8099c1d697b48dc745321de6e # v1.1.1"
 )
 
 
