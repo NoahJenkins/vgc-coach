@@ -1,5 +1,5 @@
 ---
-temporal_status: current
+temporal_status: historical
 regulation_id: regulation-m-c
 active_window:
   start: "2026-09-09T02:00:00Z"

@@ -1,0 +1,42 @@
+{
+  "snapshot_id": "champions-reg-m-d-2026-12-04",
+  "temporal_status": "current",
+  "generated_at": "2026-12-04T06:59:33Z",
+  "verified_on": "2026-12-04",
+  "format": {
+    "game": "pokemon-champions",
+    "battle_mode": "doubles",
+    "regulation_id": "regulation-m-d",
+    "rules_version": "2026-12-02",
+    "mechanics": ["mega-evolution"],
+    "active_window": {
+      "start": "2026-12-02T02:00:00Z",
+      "end": "2027-03-03T01:59:00Z"
+    },
+    "held_item_rules": {
+      "duplicates_allowed": false
+    },
+    "timers_seconds": {
+      "match": 1200,
+      "player": 420,
+      "turn": 45,
+      "team_preview": 90
+    }
+  },
+  "sources": [
+    {
+      "source_id": "regulation-set-m-d",
+      "kind": "official",
+      "label": "Regulation Set M-D",
+      "url": "https://news.pokemon-home.com/en/page/878.html",
+      "fetched_at": "2026-12-04T06:59:33Z"
+    }
+  ],
+  "notes": [
+    "The official M-D page (Updated December 2) states the active window, one Mega Evolution use per battle, no duplicate held items, and the timers.",
+    "The page names four newly allowed Mega Evolutions: Mega Latias, Mega Latios, Mega Heatran, and Mega Tatsugiri.",
+    "The page says Greninja with the Battle Bond Ability is eligible and cannot be trained to change that Ability.",
+    "The page does not list newly available Pokémon, the eligible held items in text, or any move or ability changes; the in-game eligible Pokémon page lists eligible species.",
+    "Recheck the official source live before present-tense coaching or exact species, move, ability, item, or mechanic claims."
+  ]
+}

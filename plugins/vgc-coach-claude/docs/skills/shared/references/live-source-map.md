@@ -8,15 +8,15 @@ Official sources define legality and active mechanics. Community sources describ
 
 ## Official Format Sources
 
-### Regulation Set M-C
+### Regulation Set M-D
 
 Role: `official_regulation`
 Kind: `official`
-Canonical URL: https://www.pokemon.com/uk/news/get-ready-for-regulation-set-m-c-in-pokemon-champions
+Canonical URL: https://news.pokemon-home.com/en/page/878.html
 Freshness: re-check within 30 days; Re-check live before present-tense rules, legality, mechanics, or item claims.
-Regulation ID: `regulation-m-c`
+Regulation ID: `regulation-m-d`
 Temporal status: `current`
-Active window: `2026-09-09T02:00:00Z` through `2026-12-02T01:59:00Z`
+Active window: `2026-12-02T02:00:00Z` through `2027-03-03T01:59:00Z`
 Required evidence fields: `source_id`, `source_url`, `fetched_at`, `format_window`, `active_mechanics`, `claim_type`
 
 Use for:

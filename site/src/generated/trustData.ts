@@ -3,24 +3,24 @@ export const trustData = {
   "version": "0.3.0",
   "generated_from": [
     "docs/skills/shared/references/live-source-registry.yaml",
-    "data/snapshots/champions-reg-m-c-2026-10-30.json",
+    "data/snapshots/champions-reg-m-d-2026-12-04.json",
     "data/fixtures/evals/*/case-*.md",
     "data/rubrics/*-rubric.md",
     "VERSION"
   ],
   "regulation": {
-    "id": "regulation-m-c",
-    "name": "Regulation Set M-C",
-    "source_url": "https://www.pokemon.com/uk/news/get-ready-for-regulation-set-m-c-in-pokemon-champions",
-    "starts_at": "2026-09-09T02:00:00Z",
-    "starts_label": "September 9, 2026 at 02:00 UTC",
-    "ends_at": "2026-12-02T01:59:00Z",
-    "ends_label": "December 2, 2026 at 01:59 UTC",
-    "verified_on": "2026-10-30",
-    "verified_at": "2026-10-30T00:30:00Z",
-    "verified_label": "October 30, 2026 at 00:30:00 UTC",
+    "id": "regulation-m-d",
+    "name": "Regulation Set M-D",
+    "source_url": "https://news.pokemon-home.com/en/page/878.html",
+    "starts_at": "2026-12-02T02:00:00Z",
+    "starts_label": "December 2, 2026 at 02:00 UTC",
+    "ends_at": "2027-03-03T01:59:00Z",
+    "ends_label": "March 3, 2027 at 01:59 UTC",
+    "verified_on": "2026-12-04",
+    "verified_at": "2026-12-04T06:59:33Z",
+    "verified_label": "December 4, 2026 at 06:59:33 UTC",
     "freshness_max_age_days": 30,
-    "fresh_until": "2026-11-29T00:30:00Z",
+    "fresh_until": "2027-01-03T06:59:33Z",
     "fresh_label": "Source snapshot fresh",
     "stale_label": "Source snapshot stale",
     "freshness_note": "Registry freshness allows 30 days from the source fetch; live recheck required before present-tense coaching.",
@@ -41,10 +41,10 @@ export const trustData = {
     },
     "required_sources": [
       {
-        "id": "regulation-set-m-c",
-        "name": "Regulation Set M-C",
+        "id": "regulation-set-m-d",
+        "name": "Regulation Set M-D",
         "role": "official_regulation",
-        "url": "https://www.pokemon.com/uk/news/get-ready-for-regulation-set-m-c-in-pokemon-champions"
+        "url": "https://news.pokemon-home.com/en/page/878.html"
       },
       {
         "id": "championsmeta",
