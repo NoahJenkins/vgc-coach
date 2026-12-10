@@ -121,8 +121,11 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
         workflow = load_yaml(".github/workflows/dependabot-auto-merge.yml")
         job = workflow["jobs"]["enable-auto-merge"]
         condition = job["if"]
-        trigger = workflow_triggers(workflow)["pull_request_target"]
+        triggers = workflow_triggers(workflow)
+        trigger = triggers["pull_request"]
 
+        self.assertEqual(set(triggers), {"pull_request"})
+        self.assertNotIn("pull_request_target", triggers)
         self.assertEqual(
             trigger["types"],
             ["opened", "reopened", "synchronize", "ready_for_review"],
@@ -130,8 +133,18 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
         self.assertIn(
             "github.event.pull_request.user.login == 'dependabot[bot]'", condition
         )
+        self.assertIn("github.actor == 'dependabot[bot]'", condition)
+        self.assertIn(
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            condition,
+        )
         self.assertIn("github.event.pull_request.base.ref == 'main'", condition)
         self.assertIn("github.event.pull_request.draft == false", condition)
+        self.assertEqual(
+            workflow["permissions"],
+            {"contents": "write", "pull-requests": "write"},
+        )
+        self.assertNotIn("permissions", job)
         self.assertEqual(job["timeout-minutes"], 5)
         self.assertTrue(workflow["concurrency"]["cancel-in-progress"])
 

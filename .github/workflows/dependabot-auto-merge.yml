@@ -1,7 +1,14 @@
 name: Dependabot Auto Merge
 
+# pull_request, not pull_request_target. GitHub's default policy for public
+# repositories blocks pull_request_target unless an Actions policy allows it.
+# pull_request is the safer event: this file does not check out or run pull
+# request code, and it does not read secrets. Dependabot's GITHUB_TOKEN stays
+# read-only unless the permissions key below raises it. The job runs only when
+# github.actor and the pull request author are dependabot[bot], the head
+# repository is this one, and the base is main.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - reopened
@@ -19,7 +26,12 @@ concurrency:
 jobs:
   enable-auto-merge:
     name: enable-auto-merge
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
