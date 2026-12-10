@@ -4,9 +4,12 @@ name: Dependabot Auto Merge
 # repositories blocks pull_request_target unless an Actions policy allows it.
 # pull_request is the safer event: this file does not check out or run pull
 # request code, and it does not read secrets. Dependabot's GITHUB_TOKEN stays
-# read-only unless the permissions key below raises it. The job runs only when
-# github.actor and the pull request author are dependabot[bot], the head
-# repository is this one, and the base is main.
+# read-only unless the permissions key below raises it. The job runs for a
+# non-draft pull request into main whose author is dependabot[bot] and whose
+# head repository is this one. A maintainer push onto that branch still runs
+# the job: the commit-author check then refuses to arm, and an already armed
+# auto-merge is revoked. github.actor is not a job condition, because that
+# would skip revocation. Fork pull requests never run the job.
 on:
   pull_request:
     types:
@@ -28,7 +31,6 @@ jobs:
     name: enable-auto-merge
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.draft == false

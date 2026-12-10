@@ -133,7 +133,9 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
         self.assertIn(
             "github.event.pull_request.user.login == 'dependabot[bot]'", condition
         )
-        self.assertIn("github.actor == 'dependabot[bot]'", condition)
+        # A maintainer push must still reach the commit-author check and the
+        # disable step. Gating the job on github.actor skips that revocation.
+        self.assertNotIn("github.actor", condition)
         self.assertIn(
             "github.event.pull_request.head.repo.full_name == github.repository",
             condition,
@@ -147,6 +149,15 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
         self.assertNotIn("permissions", job)
         self.assertEqual(job["timeout-minutes"], 5)
         self.assertTrue(workflow["concurrency"]["cancel-in-progress"])
+        steps = {step["name"]: step for step in job["steps"]}
+        # Arming follows the commit-author check. A person can reopen or mark
+        # ready a pull request whose commits are still all from Dependabot.
+        self.assertNotIn("github.actor", steps["Enable auto-merge"]["if"])
+        self.assertNotIn("github.actor", steps["Disable auto-merge"]["if"])
+        self.assertNotIn(
+            "github.actor",
+            steps["Check changed files stay within dependency manifests"].get("if", ""),
+        )
 
     def test_auto_merge_uses_native_squash_without_closing_exceptions(self):
         workflow = load_yaml(".github/workflows/dependabot-auto-merge.yml")
