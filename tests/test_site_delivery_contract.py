@@ -34,9 +34,16 @@ class SiteDeliveryContractTests(unittest.TestCase):
             steps[install_index]["run"],
         )
 
+    def test_site_builds_without_third_party_packages(self):
+        package = json.loads((SITE_ROOT / "package.json").read_text())
+
+        # Dependabot no longer watches site/, so a new package needs that back first.
+        self.assertFalse({key for key in package if key.lower().endswith("dependencies")})
+
     def test_user_facing_site_copy_avoids_em_and_en_dashes(self):
         rendered_sources = (
-            SITE_ROOT / "src/App.tsx",
+            SITE_ROOT / "src/page.ts",
+            SITE_ROOT / "src/site.js",
             SITE_ROOT / "src/siteContent.ts",
             SITE_ROOT / "index.html",
         )

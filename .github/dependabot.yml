@@ -1,43 +1,5 @@
 version: 2
 updates:
-  - package-ecosystem: npm
-    directory: /site
-    schedule:
-      interval: weekly
-      day: monday
-      time: "08:00"
-      timezone: America/Chicago
-    open-pull-requests-limit: 5
-    cooldown:
-      default-days: 3
-    ignore:
-      # Follows the Node runtime line instead of the latest published types.
-      - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
-    groups:
-      routine-site-dependencies:
-        applies-to: version-updates
-        patterns:
-          - "*"
-        update-types:
-          - minor
-          - patch
-      # Majors arrive as one PR per week and stay held for review. The
-      # auto-merge exception is only a head ref segment of github_actions,
-      # so this group is never armed.
-      site-major-updates:
-        applies-to: version-updates
-        patterns:
-          - "*"
-        update-types:
-          - major
-      site-security-updates:
-        applies-to: security-updates
-        patterns:
-          - "*"
-    commit-message:
-      prefix: deps
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

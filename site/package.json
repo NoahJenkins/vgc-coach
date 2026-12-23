@@ -2,25 +2,8 @@
   "name": "vgc-coach-site",
   "private": true,
   "version": "0.3.0",
-  "packageManager": "pnpm@10.33.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "@vercel/analytics": "^2.0.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
-  "devDependencies": {
-    "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
-    "esbuild": "0.28.2",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "build": "node build.mjs"
   }
 }

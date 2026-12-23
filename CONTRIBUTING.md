@@ -34,11 +34,14 @@ source .venv/bin/activate
 python3 -m pip install -r tools/requirements-autoresearch.txt
 ```
 
-Install the site dependencies when working on the production site:
+The production site has no third-party packages. Build and preview it with Node 24 or newer:
 
 ```sh
-pnpm --dir site install --frozen-lockfile
+node site/build.mjs
+python3 -m http.server 4173 --directory site/dist
 ```
+
+Page markup lives in `site/src/page.ts`, copy in `site/src/siteContent.ts`, and browser behavior in `site/src/site.js`.
 
 ## Repo Rules That Matter
 

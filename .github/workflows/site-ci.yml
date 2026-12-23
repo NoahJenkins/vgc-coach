@@ -39,13 +39,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Enable Corepack
-        run: corepack enable
-
-      - name: Install dependencies
-        working-directory: site
-        run: pnpm install --frozen-lockfile
-
       - name: Install validation dependencies
         run: python3 -m pip install -r tools/requirements-autoresearch.txt
 

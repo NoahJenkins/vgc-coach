@@ -14,7 +14,7 @@ ASSETS_DIR = Path("site/dist/assets")
 # gzip level 9 bytes, summed across every emitted asset of the type.
 # Raise a budget only on purpose, in the same change that explains the growth.
 BUNDLE_BUDGETS_BYTES = {
-    ".js": 84_000,
+    ".js": 3_000,
     ".css": 9_000,
 }
 

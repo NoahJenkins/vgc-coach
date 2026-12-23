@@ -357,7 +357,7 @@ pre {
     box-shadow 220ms var(--ease-out);
 }
 
-.theme-toggle[data-theme-mode="dark"] .theme-toggle-icon {
+:root[data-theme="dark"] .theme-toggle-icon {
   transform: translateX(1rem);
   background: var(--accent-2);
   box-shadow:
@@ -370,6 +370,14 @@ pre {
   font-size: 0.86rem;
   font-weight: 800;
   line-height: 1;
+}
+
+.theme-toggle-label::after {
+  content: "Light";
+}
+
+:root[data-theme="dark"] .theme-toggle-label::after {
+  content: "Dark";
 }
 
 .brand {
