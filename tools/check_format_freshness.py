@@ -401,8 +401,9 @@ def write_window_report(
             "successor regulation is recorded; other pull requests, including "
             "dependency updates, pass with a warning. "
             f"Follow `{TRANSITION_RUNBOOK.as_posix()}`. "
-            "When the successor appears in the official feed, regulation-watch drafts "
-            "the transition pull request; review it and click **Ready for review**.\n"
+            "Once the successor is in the official feed and this window has ended, "
+            "regulation-watch opens the transition pull request, which merges itself "
+            "when validation and review pass.\n"
         )
 
 

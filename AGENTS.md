@@ -108,6 +108,10 @@ Support skills and calc tooling should reinforce those core skills rather than p
 - Treat `README.md` as the stable repo overview, not the full operating manual for each skill.
 - When documenting current capability, describe what the repo actually supports today and keep future work clearly framed as future work.
 
+## Review guidelines
+
+- Pull requests from `automation/regulation-watch/*` merge without a person. Compare every date, rule, timer, Pokemon, and Mega Evolution they add with the official page text they commit under `data/official-evidence/`. A fact that text does not state, or states differently, is a P1.
+
 ## Agent pull requests
 
 Mode: auto-merge

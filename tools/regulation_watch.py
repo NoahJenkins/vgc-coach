@@ -149,7 +149,7 @@ def _timestamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def source_refresh_status(repo_root: Path, now: datetime) -> dict[str, Any]:
+def _current_snapshot(repo_root: Path) -> tuple[Path, dict[str, Any]]:
     current = []
     for path in sorted((repo_root / SNAPSHOT_ROOT).glob("champions-reg-*.json")):
         payload = json.loads(path.read_text())
@@ -157,7 +157,22 @@ def source_refresh_status(repo_root: Path, now: datetime) -> dict[str, Any]:
             current.append((path, payload))
     if len(current) != 1:
         raise ValueError("Expected exactly one current regulation snapshot")
-    path, snapshot = current[0]
+    return current[0]
+
+
+def ready_to_draft(comparison: dict[str, Any], snapshot: dict[str, Any], now: datetime) -> bool:
+    """A new regulation is announced before it starts and cannot be current until then.
+
+    Drafting early would only record the announcement as reviewed, and nothing
+    would switch the designation on the start date.
+    """
+    if not comparison["new"]:
+        return bool(comparison["changed"])
+    return now >= _utc(snapshot["format"]["active_window"]["end"])
+
+
+def source_refresh_status(repo_root: Path, now: datetime) -> dict[str, Any]:
+    path, snapshot = _current_snapshot(repo_root)
     fetched_at = _utc(snapshot["sources"][0]["fetched_at"])
 
     registry = yaml.safe_load((repo_root / REGISTRY_PATH).read_text())
@@ -294,6 +309,7 @@ def build_report(repo_root: Path, now: datetime) -> dict[str, Any]:
         "feed_url": FEED_URL,
         "feed_entries": live,
         **comparison,
+        "draft_ready": ready_to_draft(comparison, _current_snapshot(repo_root)[1], now),
         "refresh": source_refresh_status(repo_root, now),
     }
 
@@ -331,8 +347,9 @@ def render_issue_body(report: dict[str, Any]) -> str:
         "The feed window is the news display window, not always the regulation window. "
         "Use the dates stated on the official page.",
         "",
-        "Follow `docs/maintenance/regulation-transition.md`. When drafting is enabled, a "
-        "Copilot-drafted pull request follows; review it before merge.",
+        "A Copilot-drafted pull request follows once the current regulation window has "
+        "ended, and merges itself when validation and review pass. See "
+        "`docs/maintenance/regulation-transition.md`.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -342,6 +359,7 @@ def _write_github_output(path: Path, report: dict[str, Any]) -> None:
         "changed": "true" if report["signature"] else "false",
         "signature": report["signature"] or "",
         "summary": summarize(report),
+        "draft_ready": "true" if report["draft_ready"] else "false",
         "refresh_due": "true" if report["refresh"]["due"] else "false",
         "refresh_due_at": report["refresh"]["due_at"],
     }

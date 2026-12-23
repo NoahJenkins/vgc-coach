@@ -4,7 +4,8 @@
 The session cannot fetch URLs. It reads the regulation watch report and the
 official page evidence collected by `tools/regulation_watch.py evidence`, and it
 may write only the format artifacts listed in the regulation transition
-runbook. A human reviews the resulting draft pull request before merge.
+runbook. The resulting pull request merges itself when validation and review
+pass; a draft that fails validation waits for a person.
 """
 
 from __future__ import annotations
