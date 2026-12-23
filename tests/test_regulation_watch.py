@@ -186,6 +186,21 @@ class SourceRefreshTests(unittest.TestCase):
         self.assertEqual(due["due_at"], "2026-10-31T00:00:00Z")
 
 
+class DraftTimingTests(unittest.TestCase):
+    def test_new_regulation_waits_for_the_current_window_to_end(self):
+        ready = load_module("regulation_watch").ready_to_draft
+        snapshot = {"format": {"active_window": {"end": "2026-12-02T01:59:00Z"}}}
+        announced = datetime(2026, 11, 26, tzinfo=timezone.utc)
+        started = datetime(2026, 12, 3, tzinfo=timezone.utc)
+        new = {"new": [{"id": "878"}], "changed": []}
+        changed = {"new": [], "changed": [{"id": "816"}]}
+
+        self.assertFalse(ready(new, snapshot, announced))
+        self.assertTrue(ready(new, snapshot, started))
+        self.assertTrue(ready(changed, snapshot, announced))
+        self.assertFalse(ready({"new": [], "changed": []}, snapshot, started))
+
+
 class DrafterScopeTests(unittest.TestCase):
     def setUp(self):
         self.module = load_module("draft_regulation_update")
@@ -203,6 +218,7 @@ class DrafterScopeTests(unittest.TestCase):
         )
         denied = (
             "data/official-regulation-feed.json",
+            "data/official-evidence/official-page-900.md",
             "data/fixtures/evals/team-audit/case-01.md",
             "skills/vgc-team-builder/notes.md",
             "plugins/vgc-coach-claude/README.md",
@@ -292,13 +308,18 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
         )
         self.assertIn("--validation-log", steps["Repair a failing draft with Copilot"]["run"])
         self.assertEqual(
-            steps["Push the draft branch and open a draft pull request"]["env"]["VALIDATION"],
+            steps["Push the branch and open the pull request"]["env"]["VALIDATION"],
             "${{ steps.validate.outcome == 'failure' && steps.revalidate.outcome "
             "|| steps.validate.outcome }}",
         )
         self.assertEqual(
             self.workflow["jobs"]["draft"]["permissions"],
-            {"contents": "write", "pull-requests": "write", "issues": "write"},
+            {
+                "contents": "write",
+                "pull-requests": "write",
+                "issues": "write",
+                "actions": "write",
+            },
         )
 
     def test_failed_drafter_is_recorded_and_not_retried_every_run(self):
@@ -338,15 +359,22 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
                 self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
                 self.assertFalse(checkout["with"]["persist-credentials"])
 
-    def test_draft_runs_once_per_change_and_opens_only_a_draft_pr(self):
+    def test_draft_runs_once_per_change_and_only_a_valid_one_merges_itself(self):
         draft = self.workflow["jobs"]["draft"]
         push_step = next(step for step in draft["steps"] if step["name"].startswith("Push"))
 
         self.assertIn("needs.watch.outputs.changed == 'true'", draft["if"])
         self.assertIn("needs.watch.outputs.draft_exists != 'true'", draft["if"])
-        self.assertIn("gh pr create", push_step["run"])
-        self.assertIn("--draft", push_step["run"])
-        self.assertNotIn("gh pr merge", push_step["run"])
+        self.assertIn("needs.watch.outputs.draft_ready == 'true'", draft["if"])
+        opened, valid = push_step["run"].split('if [ "$VALIDATION" = "success" ]; then')
+        self.assertIn("gh pr create", opened)
+        self.assertIn("--draft", opened)
+        self.assertNotIn("gh pr merge", opened)
+        self.assertIn("gh pr merge", valid)
+        for started in ("site-ci.yml", "plugin-package-ci.yml", "review-gate.yml"):
+            self.assertIn(f"gh workflow run {started}", valid)
+            workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / started).read_text())
+            self.assertIn("workflow_dispatch", workflow_triggers(workflow))
         self.assertIn("github_pat_", push_step["run"])
         self.assertLess(
             push_step["run"].index("git diff --cached | grep"),

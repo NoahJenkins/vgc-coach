@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       draft:
-        description: "Draft a transition PR with Copilot when a change is found"
+        description: "Open a transition PR with Copilot when a change is found"
         required: true
         default: true
         type: boolean
@@ -36,6 +36,7 @@ jobs:
     outputs:
       changed: ${{ steps.check.outputs.changed }}
       signature: ${{ steps.check.outputs.signature }}
+      draft_ready: ${{ steps.check.outputs.draft_ready }}
       draft_exists: ${{ steps.draft_branch.outputs.exists }}
       issue_number: ${{ steps.issue.outputs.number }}
       draft_failed: ${{ steps.issue.outputs.draft_failed }}
@@ -124,6 +125,7 @@ jobs:
       # the owner's; this step only makes sure someone is told ahead of time,
       # which the CI log warning never achieved.
       - name: Open or update the window-end issue
+        id: window
         # Independent of the feed check: a broken or unreachable feed must not
         # also silence the expiry warning.
         if: ${{ !cancelled() }}
@@ -152,6 +154,33 @@ jobs:
               --body-file .artifacts/regulation-watch/window-issue.md
           fi
 
+      - name: Close regulation issues that no longer apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNATURE: ${{ steps.check.outputs.signature }}
+          REFRESH_DUE: ${{ steps.check.outputs.refresh_due }}
+          DUE_AT: ${{ steps.check.outputs.refresh_due_at }}
+          WINDOW_DUE: ${{ steps.window.outputs.window_due }}
+          ENDS_AT: ${{ steps.window.outputs.window_ends_at }}
+        run: |
+          set -euo pipefail
+          active=()
+          if [ -n "$SIGNATURE" ]; then active+=("[$SIGNATURE]"); fi
+          if [ "$REFRESH_DUE" = "true" ]; then active+=("refresh due $DUE_AT"); fi
+          if [ "$WINDOW_DUE" = "true" ]; then active+=("window ends $ENDS_AT"); fi
+          issues="$(gh issue list --repo "$GITHUB_REPOSITORY" --label regulation-watch --state open --limit 100 \
+            --json number,title --jq '.[] | select(.title | startswith("Regulation watch: ")) | "\(.number) \(.title)"')"
+          while read -r number title; do
+            if [ -z "$number" ]; then continue; fi
+            applies=false
+            for marker in "${active[@]}"; do
+              if [[ "$title" == *"$marker"* ]]; then applies=true; fi
+            done
+            if [ "$applies" = "false" ]; then
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Handled or superseded: the latest regulation watch no longer reports this."
+            fi
+          done <<<"$issues"
+
       - name: Upload watch report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -166,6 +195,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main'
       && needs.watch.outputs.changed == 'true'
+      && needs.watch.outputs.draft_ready == 'true'
       && (needs.watch.outputs.draft_failed != 'true' || github.event_name == 'workflow_dispatch')
       && (needs.watch.outputs.draft_exists != 'true'
         || (github.event_name == 'workflow_dispatch' && needs.watch.outputs.draft_failed == 'true'))
@@ -176,6 +206,8 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      # Starts the required checks: a pull request opened with GITHUB_TOKEN does not.
+      actions: write
     steps:
       - name: Check out protected main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,6 +258,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/regulation_watch.py update-baseline --report .artifacts/regulation-watch/report.json
+          # Committed so the reviewer can check every fact against its source.
+          mkdir -p data/official-evidence
+          cp .artifacts/regulation-watch/evidence/* data/official-evidence/
           python3 tools/render_source_registry_docs.py build
           python3 tools/build_plugins.py build
           python3 tools/generate_site_trust_data.py build
@@ -263,7 +298,10 @@ jobs:
           python3 tools/generate_site_trust_data.py build
           python3 tools/validate.py --scope core 2>&1 | tee .artifacts/regulation-watch/revalidate.log
 
-      - name: Push the draft branch and open a draft pull request
+      # Nobody has to read this pull request. A valid one starts its own required
+      # checks and queues its merge; review-gate then compares it with the
+      # committed evidence. One that failed validation stays a draft for a person.
+      - name: Push the branch and open the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNATURE: ${{ needs.watch.outputs.signature }}
@@ -285,18 +323,20 @@ jobs:
             echo "The draft contains credential-like content; not publishing." >&2
             exit 1
           fi
-          git commit -q -m "chore: draft official regulation update ($SIGNATURE)"
+          git commit -q -m "data: official regulation update ($SIGNATURE)"
           # Forced: only a manual draft-failed retry reaches here with the branch
           # present (see the job condition); it replaces the failed run's branch.
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
 
           {
-            echo "Copilot drafted this from the official Pokemon HOME regulation page. Review every fact against the evidence before merge."
+            echo "Copilot drafted this from the official Pokemon HOME regulation page. The page text is committed under \`data/official-evidence/\`; every fact must match it."
             echo
-            echo "- Watch issue: #$ISSUE_NUMBER"
+            echo "- Closes #$ISSUE_NUMBER"
             echo "- Repository validation (core): \`$VALIDATION\`"
-            echo
-            echo "Required checks do not start on bot-opened pull requests. Click **Ready for review** to start them."
+            if [ "$VALIDATION" != "success" ]; then
+              echo
+              echo "Validation failed, so this stays a draft. Fix it, then click **Ready for review** to start the required checks."
+            fi
             echo
             echo "## Drafter Summary"
             echo
@@ -309,13 +349,22 @@ jobs:
             fi
           } > .artifacts/regulation-watch/pr-body.md
 
-          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')"
-          if [ -n "$existing" ]; then
-            gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --body-file .artifacts/regulation-watch/pr-body.md
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file .artifacts/regulation-watch/pr-body.md
           else
-            gh pr create --repo "$GITHUB_REPOSITORY" --draft --base main --head "$branch" \
-              --title "Draft: official regulation update ($SIGNATURE)" \
-              --body-file .artifacts/regulation-watch/pr-body.md
+            url="$(gh pr create --repo "$GITHUB_REPOSITORY" --draft --base main --head "$branch" \
+              --title "data: official regulation update ($SIGNATURE)" \
+              --body-file .artifacts/regulation-watch/pr-body.md)"
+            number="${url##*/}"
+          fi
+
+          if [ "$VALIDATION" = "success" ]; then
+            gh pr ready "$number" --repo "$GITHUB_REPOSITORY"
+            gh workflow run site-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+            gh workflow run plugin-package-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+            gh workflow run review-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f pr="$number"
+            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --auto --squash
           fi
 
       - name: Clear the draft-failed label after a successful draft

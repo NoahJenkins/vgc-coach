@@ -9,6 +9,8 @@ on:
   push:
     branches:
       - main
+  # regulation-watch.yml starts this for the pull request it opens.
+  workflow_dispatch:
 
 permissions:
   contents: read
