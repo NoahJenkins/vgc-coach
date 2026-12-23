@@ -14,7 +14,13 @@ Use this dated note as a supporting reference after rechecking the official anno
 
 - regulation: `Regulation Set M-D`
 - active window: `2026-12-02 02:00 UTC` through `2027-03-03 01:59 UTC`
-- battle mode: `Doubles`
+
+## Repository Conventions
+
+The official page announces Ranked Battles and does not state these values:
+
+- battle mode: `Doubles`, because this repo coaches VGC
+- rules version: `2026-12-02`, the page's update date
 
 ## Verified Rules
 
@@ -22,12 +28,12 @@ Use this dated note as a supporting reference after rechecking the official anno
 - Greninja with the Battle Bond Ability is eligible. Its Ability cannot be trained to change from Battle Bond.
 - Mega Evolution is allowed once per battle, with a Mega Stone held.
 - The official page names four newly allowed Mega Evolutions: Mega Latias, Mega Latios, Mega Heatran, and Mega Tatsugiri.
+- Only the held items on the official eligible held items page are eligible (178 when last rechecked): `https://web-view.app.pokemonchampions.jp/battle/pages/events/rs179440087330payxlf/en/item.html`
 - Duplicate held items are not allowed.
 - Timers: total 20 minutes, player 7 minutes, turn 45 seconds, preview 90 seconds.
 
 ## Not Stated By The Official Source
 
-- Any held item named as eligible (the Eligible Held Items section lists none in the fetched text).
 - Any move or Ability change.
 - Which Pokémon are newly eligible compared with M-C.
 
