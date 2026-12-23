@@ -29,17 +29,17 @@ class ValidateTests(unittest.TestCase):
         core = module.build_validation_steps(
             "core",
             python_executable="/controlled/python",
-            pnpm_executable="controlled-pnpm",
+            node_executable="controlled-node",
         )
         site = module.build_validation_steps(
             "site",
             python_executable="/controlled/python",
-            pnpm_executable="controlled-pnpm",
+            node_executable="controlled-node",
         )
         all_steps = module.build_validation_steps(
             "all",
             python_executable="/controlled/python",
-            pnpm_executable="controlled-pnpm",
+            node_executable="controlled-node",
         )
 
         self.assertEqual(
@@ -105,7 +105,7 @@ class ValidateTests(unittest.TestCase):
                 ),
                 (
                     "production site build",
-                    ("controlled-pnpm", "run", "build"),
+                    ("controlled-node", "build.mjs"),
                     Path("site"),
                 ),
                 (

@@ -1,13 +1,14 @@
 (() => {
+  let theme = null;
   try {
-    const storedTheme = window.localStorage.getItem("vgc-coach-theme");
-    document.documentElement.dataset.theme =
-      storedTheme === "dark" || storedTheme === "light"
-        ? storedTheme
-        : window.matchMedia("(prefers-color-scheme: dark)").matches
-          ? "dark"
-          : "light";
+    theme = window.localStorage.getItem("vgc-coach-theme");
   } catch {
-    document.documentElement.dataset.theme = "light";
+    // Storage can be blocked (privacy modes, embedded contexts); use the system theme.
   }
+  if (theme !== "dark" && theme !== "light") {
+    theme = window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+  document.documentElement.dataset.theme = theme;
 })();

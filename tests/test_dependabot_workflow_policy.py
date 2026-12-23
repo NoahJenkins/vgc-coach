@@ -72,37 +72,11 @@ def run_bash(script: str, *args: str) -> str:
 
 
 class DependabotWorkflowPolicyTests(unittest.TestCase):
-    def test_routine_and_security_updates_use_separate_catch_all_groups(self):
-        config = load_yaml(".github/dependabot.yml")
-        update = next(
-            item for item in config["updates"] if item["package-ecosystem"] == "npm"
-        )
-
-        self.assertEqual(update["directory"], "/site")
-        self.assertNotIn("allow", update)
-        self.assertEqual(
-            update["groups"]["routine-site-dependencies"],
-            {
-                "applies-to": "version-updates",
-                "patterns": ["*"],
-                "update-types": ["minor", "patch"],
-            },
-        )
-        self.assertEqual(
-            update["groups"]["site-security-updates"],
-            {
-                "applies-to": "security-updates",
-                "patterns": ["*"],
-            },
-        )
-
     def test_actions_and_pip_ecosystems_are_grouped_and_weekly(self):
         config = load_yaml(".github/dependabot.yml")
         by_ecosystem = {item["package-ecosystem"]: item for item in config["updates"]}
 
-        self.assertEqual(
-            set(by_ecosystem), {"npm", "github-actions", "pip"}
-        )
+        self.assertEqual(set(by_ecosystem), {"github-actions", "pip"})
         self.assertEqual(by_ecosystem["github-actions"]["directory"], "/")
         self.assertEqual(by_ecosystem["pip"]["directory"], "/tools")
         for ecosystem, update in by_ecosystem.items():

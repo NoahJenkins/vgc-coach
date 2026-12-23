@@ -27,7 +27,7 @@ def build_validation_steps(
     scope: str,
     *,
     python_executable: str = sys.executable,
-    pnpm_executable: str = "pnpm",
+    node_executable: str = "node",
 ) -> tuple[ValidationStep, ...]:
     core_steps = (
         ValidationStep(
@@ -71,7 +71,7 @@ def build_validation_steps(
         ),
         ValidationStep(
             "production site build",
-            (pnpm_executable, "run", "build"),
+            (node_executable, "build.mjs"),
             working_directory=Path("site"),
         ),
         ValidationStep(

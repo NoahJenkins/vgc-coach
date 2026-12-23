@@ -1,7 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "vite",
-  "buildCommand": "pnpm run build",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "node build.mjs",
   "outputDirectory": "dist",
   "headers": [
     {

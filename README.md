@@ -88,7 +88,7 @@ The project website lives in `site/` and is deployed on Vercel from that directo
 - Vercel Root Directory: `site`
 - Vercel config: [`site/vercel.json`](./site/vercel.json)
 
-When importing to Vercel, set the Root Directory to `site` so the build runs against the Vite app.
+When importing to Vercel, set the Root Directory to `site` so the build runs `node build.mjs`. The site has no third-party packages, so there is no install step.
 
 ## Prerequisites
 
