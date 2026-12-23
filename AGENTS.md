@@ -111,6 +111,7 @@ Support skills and calc tooling should reinforce those core skills rather than p
 ## Review guidelines
 
 - Pull requests from `automation/regulation-watch/*` merge without a person. Compare every date, rule, timer, Pokemon, and Mega Evolution they add with the official page text they commit under `data/official-evidence/`. A fact that text does not state, or states differently, is a P1. `battle_mode: doubles` and `rules_version` are repository conventions; they are a P1 only when presented as verified.
+- Pull requests from `automation/regulation-watch/refresh-*` record that the workflow fetched the official pages again and found them identical to `data/official-evidence/`. They may change only `fetched_at` and `verified_on` in the current snapshot, and the dates in `site/src/generated/trustData.ts` that follow from them. Any other change, or dates that do not agree with each other, is a P1. The new fetch time has no other evidence in the diff; that alone is not a finding.
 
 ## Agent pull requests
 

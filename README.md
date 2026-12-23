@@ -205,7 +205,7 @@ The repo already includes:
 - Exact damage/KO/survival calc support for `vgc-calcs-assistant` via `python3 tools/browser_damage_calc.py`
 - A versioned, runtime-neutral `battle-state-v1` JSON contract and bounded local normalizer at `python3 tools/ingest_battle_state.py`
 - Opt-in `battle-ready` team building that can use live common cores, recent top teams, and calc-backed benchmark notes
-- A `Regulation Watch` workflow that checks the official Pokemon HOME news feed every Monday and Thursday and opens a Copilot-drafted pull request, which merges itself after validation and review, when a new Champions regulation starts
+- A `Regulation Watch` workflow that checks the official Pokemon HOME news feed every Monday and Thursday and opens a Copilot-drafted pull request, which merges itself after validation and review, when a new Champions regulation starts. It also rechecks the current official source before its 30-day limit
 
 ## Planned Work
 

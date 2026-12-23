@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Publish the working tree as a pull request from a workflow that nobody watches.
+#
+# A pull request opened with GITHUB_TOKEN does not start its own checks. With
+# VALIDATION=success this script starts them and queues the merge. With any other
+# value the pull request stays a draft for a person.
+#
+# Needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_OUTPUT, BRANCH, TITLE, BODY_FILE, and
+# VALIDATION. Writes `already_open` and `url` to GITHUB_OUTPUT.
+set -euo pipefail
+
+git config user.name "github-actions[bot]"
+git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+git checkout -b "$BRANCH"
+git add -A
+git reset -q -- .artifacts
+if git diff --cached --quiet; then
+  echo "There are no changes to publish." >&2
+  exit 1
+fi
+if git diff --cached | grep -qE '(gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AUTHORIZATION: basic)'; then
+  echo "The change contains credential-like content; not publishing." >&2
+  exit 1
+fi
+git commit -q -m "$TITLE"
+# Forced: a retry replaces the branch that an earlier run of the same job left.
+git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
+
+url="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json url --jq '.[0].url // empty')"
+if [ -n "$url" ]; then
+  echo "already_open=true" >> "$GITHUB_OUTPUT"
+  gh pr edit "$url" --body-file "$BODY_FILE"
+else
+  echo "already_open=false" >> "$GITHUB_OUTPUT"
+  url="$(gh pr create --repo "$GITHUB_REPOSITORY" --draft --base main --head "$BRANCH" \
+    --title "$TITLE" --body-file "$BODY_FILE")"
+fi
+echo "url=$url" >> "$GITHUB_OUTPUT"
+
+if [ "$VALIDATION" = "success" ]; then
+  gh pr ready "$url"
+  gh workflow run site-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+  gh workflow run plugin-package-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+  gh workflow run review-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f pr="${url##*/}"
+  gh pr merge "$url" --auto --squash
+fi
