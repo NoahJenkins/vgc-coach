@@ -1,10 +1,14 @@
 name: review-gate
 
-# Posts the required `review-gate` status. pull_request_target runs this file
-# from the default branch, so a pull request cannot change its own review.
-# The action never executes pull request code.
+# Posts the required `review-gate` status. pull_request, not
+# pull_request_target: GitHub's default policy for public repositories blocks
+# that event, so the gate never started and every pull request waited for the
+# daily sweep or a manual run. The tradeoff is that a pull request can edit
+# this file and so its own gate. Only branches in this repository run it, and
+# the review policy still comes from the base branch. The action never executes
+# pull request code.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   schedule:
     - cron: "23 9 * * *"
@@ -20,7 +24,8 @@ permissions: {}
 jobs:
   gate:
     if: >-
-      (github.event_name == 'pull_request_target' &&
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
         ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
           github.event.label.name == 'needs-review')) ||
       (github.event_name == 'workflow_dispatch' && inputs.pr != '')

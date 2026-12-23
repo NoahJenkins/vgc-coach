@@ -45,8 +45,8 @@ def iter_uses(node):
 ALLOWED_WORKFLOW_USES = re.compile(
     r"^(?:actions/\S+|github/\S+|NoahJenkins/\.github@[0-9a-f]{40})$"
 )
-REVIEW_GATE_PIN = (
-    "NoahJenkins/.github@9a08e157b33ce9e8099c1d697b48dc745321de6e # v1.1.1"
+REVIEW_GATE_PIN = re.compile(
+    r"uses: (NoahJenkins/\.github@[0-9a-f]{40} # v\d+\.\d+\.\d+)$", re.MULTILINE
 )
 
 
@@ -471,6 +471,8 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
         seen = []
         for path in workflows:
             workflow = load_yaml(path.relative_to(REPO_ROOT).as_posix())
+            # GitHub blocks this event here, so a workflow using it never starts.
+            self.assertNotIn("pull_request_target", workflow_triggers(workflow))
             for uses in iter_uses(workflow):
                 seen.append((path.name, uses))
                 self.assertRegex(uses, ALLOWED_WORKFLOW_USES)
@@ -497,7 +499,10 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
             with self.subTest(rejected=rejected):
                 self.assertNotRegex(rejected, ALLOWED_WORKFLOW_USES)
         review_gate = (REPO_ROOT / ".github/workflows/review-gate.yml").read_text()
-        self.assertEqual(review_gate.count(REVIEW_GATE_PIN), 2)
+        # Not the exact version: Dependabot bumps it and cannot edit this test.
+        pins = REVIEW_GATE_PIN.findall(review_gate)
+        self.assertEqual(len(pins), 2)
+        self.assertEqual(len(set(pins)), 1)
 
     def test_rebase_workflow_triggers_on_main_push_weekdays_and_dispatch(self):
         workflow = rebase_workflow()
