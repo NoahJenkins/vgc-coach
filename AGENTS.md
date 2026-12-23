@@ -110,7 +110,7 @@ Support skills and calc tooling should reinforce those core skills rather than p
 
 ## Review guidelines
 
-- Pull requests from `automation/regulation-watch/*` merge without a person. Compare every date, rule, timer, Pokemon, and Mega Evolution they add with the official page text they commit under `data/official-evidence/`. A fact that text does not state, or states differently, is a P1.
+- Pull requests from `automation/regulation-watch/*` merge without a person. Compare every date, rule, timer, Pokemon, and Mega Evolution they add with the official page text they commit under `data/official-evidence/`. A fact that text does not state, or states differently, is a P1. `battle_mode: doubles` and `rules_version` are repository conventions; they are a P1 only when presented as verified.
 
 ## Agent pull requests
 

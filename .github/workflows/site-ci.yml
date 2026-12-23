@@ -46,3 +46,22 @@ jobs:
 
       - name: Build site
         run: python3 tools/validate.py --scope site
+
+  # A pull request does not list check runs from workflow_dispatch, so a
+  # dispatched run also reports its result as a commit status of the same name.
+  report-dispatched:
+    needs: site-build
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Report the result to the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.site-build.result == 'success' && 'success' || 'failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state="$STATE" -f context=site-build -f target_url="$RUN_URL"
