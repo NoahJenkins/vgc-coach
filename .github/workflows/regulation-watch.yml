@@ -13,6 +13,11 @@ on:
         required: true
         default: true
         type: boolean
+      refresh:
+        description: "Recheck the official source now, even when it is not due"
+        required: true
+        default: false
+        type: boolean
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -37,6 +42,9 @@ jobs:
       changed: ${{ steps.check.outputs.changed }}
       signature: ${{ steps.check.outputs.signature }}
       draft_ready: ${{ steps.check.outputs.draft_ready }}
+      refresh_due: ${{ steps.check.outputs.refresh_due }}
+      refresh_due_at: ${{ steps.check.outputs.refresh_due_at }}
+      refresh_due_date: ${{ steps.check.outputs.refresh_due_date }}
       draft_exists: ${{ steps.draft_branch.outputs.exists }}
       issue_number: ${{ steps.issue.outputs.number }}
       draft_failed: ${{ steps.issue.outputs.draft_failed }}
@@ -102,23 +110,6 @@ jobs:
           failed="$(gh issue view "$number" --repo "$GITHUB_REPOSITORY" --json labels \
             --jq '[.labels[].name] | index("draft-failed") != null')"
           echo "draft_failed=$failed" >> "$GITHUB_OUTPUT"
-
-      - name: Open or reuse the source refresh issue
-        if: steps.check.outputs.refresh_due == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DUE_AT: ${{ steps.check.outputs.refresh_due_at }}
-        run: |
-          set -euo pipefail
-          gh label create regulation-watch --repo "$GITHUB_REPOSITORY" --color B60205 \
-            --description "Official Pokemon Champions regulation changes" 2>/dev/null || true
-          title="Regulation watch: official source refresh due $DUE_AT"
-          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --label regulation-watch --state open \
-            --search "\"refresh due $DUE_AT\" in:title" --json number --jq '.[0].number // empty')"
-          if [ -z "$existing" ]; then
-            gh issue create --repo "$GITHUB_REPOSITORY" --label regulation-watch --title "$title" \
-              --body "The current official regulation source must be rechecked before $DUE_AT. Follow section 5 of \`docs/maintenance/regulation-transition.md\`."
-          fi
 
       # Once the active window ends, the freshness check fails pull requests
       # that touch format artifacts and only warns on the rest. That policy is
@@ -301,33 +292,12 @@ jobs:
       # Nobody has to read this pull request. A valid one starts its own required
       # checks and queues its merge; review-gate then compares it with the
       # committed evidence. One that failed validation stays a draft for a person.
-      - name: Push the branch and open the pull request
+      - name: Describe the draft
         env:
-          GH_TOKEN: ${{ github.token }}
-          SIGNATURE: ${{ needs.watch.outputs.signature }}
           ISSUE_NUMBER: ${{ needs.watch.outputs.issue_number }}
           VALIDATION: ${{ steps.validate.outcome == 'failure' && steps.revalidate.outcome || steps.validate.outcome }}
         run: |
           set -euo pipefail
-          branch="automation/regulation-watch/$SIGNATURE"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add -A
-          git reset -q -- .artifacts
-          if git diff --cached --quiet; then
-            echo "The drafter produced no changes." >&2
-            exit 1
-          fi
-          if git diff --cached | grep -qE '(gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AUTHORIZATION: basic)'; then
-            echo "The draft contains credential-like content; not publishing." >&2
-            exit 1
-          fi
-          git commit -q -m "data: official regulation update ($SIGNATURE)"
-          # Forced: only a manual draft-failed retry reaches here with the branch
-          # present (see the job condition); it replaces the failed run's branch.
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
-
           {
             echo "Copilot drafted this from the official Pokemon HOME regulation page. The page text is committed under \`data/official-evidence/\`; every fact must match it."
             echo
@@ -349,23 +319,14 @@ jobs:
             fi
           } > .artifacts/regulation-watch/pr-body.md
 
-          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')"
-          if [ -n "$number" ]; then
-            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file .artifacts/regulation-watch/pr-body.md
-          else
-            url="$(gh pr create --repo "$GITHUB_REPOSITORY" --draft --base main --head "$branch" \
-              --title "data: official regulation update ($SIGNATURE)" \
-              --body-file .artifacts/regulation-watch/pr-body.md)"
-            number="${url##*/}"
-          fi
-
-          if [ "$VALIDATION" = "success" ]; then
-            gh pr ready "$number" --repo "$GITHUB_REPOSITORY"
-            gh workflow run site-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
-            gh workflow run plugin-package-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
-            gh workflow run review-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f pr="$number"
-            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --auto --squash
-          fi
+      - name: Push the branch and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: automation/regulation-watch/${{ needs.watch.outputs.signature }}
+          TITLE: "data: official regulation update (${{ needs.watch.outputs.signature }})"
+          BODY_FILE: .artifacts/regulation-watch/pr-body.md
+          VALIDATION: ${{ steps.validate.outcome == 'failure' && steps.revalidate.outcome || steps.validate.outcome }}
+        run: bash tools/open_automation_pr.sh
 
       - name: Clear the draft-failed label after a successful draft
         if: success()
@@ -398,5 +359,107 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: regulation-draft-${{ github.run_id }}
+          path: .artifacts/regulation-watch
+          if-no-files-found: ignore
+
+  # Makes no model calls. It records a new check date only when the official
+  # pages still match the committed evidence; anything else goes to a person.
+  refresh:
+    name: refresh
+    needs: watch
+    if: >-
+      github.ref == 'refs/heads/main'
+      && needs.watch.outputs.changed != 'true'
+      && (needs.watch.outputs.refresh_due == 'true' || inputs.refresh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      # Starts the required checks: a pull request opened with GITHUB_TOKEN does not.
+      actions: write
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install refresh dependencies
+        run: python3 -m pip install -r tools/requirements-autoresearch.txt
+
+      - name: Recheck the official source
+        id: recheck
+        run: |
+          set -euo pipefail
+          python3 tools/regulation_watch.py refresh \
+            --evidence-dir .artifacts/regulation-watch/evidence \
+            --issue-body .artifacts/regulation-watch/refresh-issue.md \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Regenerate and validate
+        if: steps.recheck.outputs.unchanged == 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/generate_site_trust_data.py build
+          python3 tools/validate.py --scope core
+          {
+            echo "The \`refresh\` job fetched the official pages for the current regulation again. They are identical to the copy in \`data/official-evidence/\`, so only the check dates move."
+            echo
+            echo "Proof: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > .artifacts/regulation-watch/pr-body.md
+
+      - name: Push the branch and open the pull request
+        id: publish
+        if: steps.recheck.outputs.unchanged == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # One branch per due date, so a retry replaces a pull request that is stuck.
+          BRANCH: automation/regulation-watch/refresh-${{ needs.watch.outputs.refresh_due_date }}
+          TITLE: "data: official source recheck, no changes"
+          BODY_FILE: .artifacts/regulation-watch/pr-body.md
+          VALIDATION: success
+        run: bash tools/open_automation_pr.sh
+
+      - name: Open or update the source refresh issue
+        if: failure() || steps.recheck.outputs.unchanged == 'false' || steps.publish.outputs.already_open == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUE_AT: ${{ needs.watch.outputs.refresh_due_at }}
+          STUCK_URL: ${{ steps.publish.outputs.already_open == 'true' && steps.publish.outputs.url || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body=.artifacts/regulation-watch/refresh-issue.md
+          if [ ! -f "$body" ]; then
+            mkdir -p "$(dirname "$body")"
+            if [ -n "$STUCK_URL" ]; then
+              echo "The source refresh pull request from an earlier run has not merged: $STUCK_URL. This run replaced it with a new check. Find out what blocks it." > "$body"
+            else
+              echo "The source refresh failed: $RUN_URL. The next scheduled run tries again. If this issue is still open near $DUE_AT, follow section 5 of \`docs/maintenance/regulation-transition.md\`." > "$body"
+            fi
+          fi
+          gh label create regulation-watch --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "Official Pokemon Champions regulation changes" 2>/dev/null || true
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --label regulation-watch --state open \
+            --search "\"refresh due $DUE_AT\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label regulation-watch \
+              --title "Regulation watch: official source refresh due $DUE_AT" --body-file "$body"
+          fi
+
+      - name: Upload refresh artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regulation-refresh-${{ github.run_id }}
           path: .artifacts/regulation-watch
           if-no-files-found: ignore

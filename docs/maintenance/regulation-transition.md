@@ -6,9 +6,11 @@ Use this runbook when the official Pokemon Champions regulation set changes, or 
 
 `.github/workflows/regulation-watch.yml` runs Monday and Thursday and on manual dispatch.
 
-- The `watch` job runs `python3 tools/regulation_watch.py check`. It reads the official Pokemon HOME news feed (`https://news.pokemon-home.com/en/json/list.json`), keeps the Pokemon Champions `Regulations` entries, and compares them with `data/official-regulation-feed.json`. It makes no model calls. A new or changed entry opens a `regulation-watch` issue. It also opens an issue 3 days before the official source refresh in section 5 is due, and another once the current regulation window ends within 14 days (or has ended).
+- The `watch` job runs `python3 tools/regulation_watch.py check`. It reads the official Pokemon HOME news feed (`https://news.pokemon-home.com/en/json/list.json`), keeps the Pokemon Champions `Regulations` entries, and compares them with `data/official-regulation-feed.json`. It makes no model calls. A new or changed entry opens a `regulation-watch` issue. It also opens an issue once the current regulation window ends within 14 days (or has ended).
 - The `draft` job waits for the current regulation window to end before it drafts a newly announced regulation; until then only the issue exists. It runs only for a change that has no draft branch yet and whose issue is not labelled `draft-failed`. If the drafter fails, the job comments on the issue and adds that label so scheduled runs stop paying for new Copilot sessions; fix the cause and run the workflow manually to retry. It fetches the official page and its eligible Pokemon list, runs `tools/draft_regulation_update.py` with Copilot (`COPILOT_GITHUB_TOKEN`; model from the `REGULATION_DRAFT_MODEL` variable, default `claude-sonnet-5.5`), records the feed baseline and the official page text (`data/official-evidence/`), regenerates derived files, and opens a pull request. The drafter runs only a few times a year, so it uses the model that passed the M-B to M-C test transition on the first pass. In that test, `claude-haiku-5.5` and `gpt-6-luna` cost far less per draft but always or sometimes needed the repair pass; set the variable to one of them to lower cost.
 - The drafter cannot fetch URLs and can write only the format artifacts in step 2. When its draft passes validation, the job starts the required checks and queues the merge; `review-gate` compares each fact with the committed page text (see Review guidelines in `AGENTS.md`). A draft that fails validation after one repair stays a draft pull request for a person.
+- The `refresh` job does the 30-day source recheck in section 5. It makes no model calls.
+- `tools/open_automation_pr.sh` publishes the pull requests of both jobs: it pushes the branch, starts the required checks, and queues the merge.
 - This needs the repository setting "Allow GitHub Actions to create and approve pull requests". Without it, the last step fails after the branch is pushed.
 - Each run closes `regulation-watch` issues that no longer apply.
 - The watcher reads only `news.pokemon-home.com` and `web-view.app.pokemonchampions.jp`. `pokemon.com` serves a bot challenge to scripts, so it is not used.
@@ -75,4 +77,26 @@ Do not hand-edit `plugins/`, `docs/skills/shared/references/live-source-map.md`,
 
 ## 5. Between Transitions
 
-The official source entry allows 30 days between fetches. When the public trust panel shows the source as stale, recheck the official page, update `fetched_at` and `verified_on` in the current snapshot, and regenerate the trust data.
+The official source entry allows 30 days between fetches. After that, the site shows "Source snapshot stale". The `refresh` job in `regulation-watch.yml` prevents this without a person:
+
+- From 8 days before the limit, each scheduled run fetches the official page and its linked lists again and compares them with `data/official-evidence/`. Eight days always include two scheduled runs, so one failed run is retried in time.
+- If they are identical, it sets `fetched_at` and `verified_on` in the current snapshot to the time of that fetch, regenerates the site trust data, validates, and opens a pull request that merges itself.
+- If anything differs, or a fetch fails, it records nothing and opens a `regulation-watch` issue with the difference or the failed run. It also opens one when the pull request from an earlier run has not merged.
+- It does not run while the feed reports a regulation change, or after the current window ends. The transition replaces the snapshot then.
+
+Only those two dates move. The snapshot's name, `snapshot_id`, and `generated_at` say when it was written, and the date in the legality note says when its facts were checked against the page text. Both stay true when the page has not changed.
+
+To run it before it is due, start the Regulation Watch workflow by hand with **refresh** selected.
+
+### When The Page Changed
+
+A person is needed only when the refresh issue shows a difference. Run the recheck locally:
+
+```bash
+python3 tools/regulation_watch.py refresh --evidence-dir .artifacts/evidence --issue-body .artifacts/refresh-issue.md
+```
+
+1. Update each fact that changed in the current snapshot, the legality note, and any other artifact in step 2.
+2. Copy the new files into `data/official-evidence/`, and delete a file that the live page no longer provides.
+3. Set `fetched_at` to the time you ran the recheck, and `verified_on` to its date.
+4. Regenerate and validate as in step 3, then open a pull request.

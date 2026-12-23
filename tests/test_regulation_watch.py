@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -156,6 +157,7 @@ class SourceRefreshTests(unittest.TestCase):
             json.dumps(
                 {
                     "temporal_status": "current",
+                    "format": {"active_window": {"end": "2026-12-02T01:59:00Z"}},
                     "sources": [{"fetched_at": fetched_at}],
                 }
             )
@@ -177,21 +179,146 @@ class SourceRefreshTests(unittest.TestCase):
             )
         )
 
-    def test_refresh_is_due_three_days_before_the_freshness_limit(self):
+    def test_refresh_is_due_early_enough_for_two_scheduled_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.write_repo(root, "2026-10-01T00:00:00Z")
 
             early = self.module.source_refresh_status(
-                root, datetime(2026, 10, 27, 23, tzinfo=timezone.utc)
+                root, datetime(2026, 10, 22, 23, tzinfo=timezone.utc)
             )
             due = self.module.source_refresh_status(
-                root, datetime(2026, 10, 28, tzinfo=timezone.utc)
+                root, datetime(2026, 10, 23, tzinfo=timezone.utc)
             )
 
         self.assertFalse(early["due"])
         self.assertTrue(due["due"])
         self.assertEqual(due["due_at"], "2026-10-31T00:00:00Z")
+
+    def test_refresh_is_not_due_after_the_window_ends(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_repo(root, "2026-10-01T00:00:00Z")
+
+            ended = self.module.source_refresh_status(
+                root, datetime(2026, 12, 3, tzinfo=timezone.utc)
+            )
+
+        self.assertFalse(ended["due"])
+
+
+class RefreshSourceTests(unittest.TestCase):
+    NOW = datetime(2026, 10, 25, 9, 23, 5, tzinfo=timezone.utc)
+    LIST_URL = "https://web-view.app.pokemonchampions.jp/x/item.html"
+
+    def setUp(self):
+        self.module = load_module("regulation_watch")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "repo"
+        self.out = Path(tmp.name) / "evidence"
+        page_url = self.module.NEWS_BASE_URL + "page/900.html"
+        self.pages = {
+            self.module.FEED_URL: json.dumps({"data": [feed_item("900", "Regulation Set M-D")]}),
+            page_url: f'<p>Turn Time: 45 seconds</p><a href="{self.LIST_URL}">Items</a>',
+            self.LIST_URL: "<p>・Cheri Berry</p>",
+        }
+        self.page_url = page_url
+
+        self.snapshot = self.root / "data/snapshots/champions-reg-m-d-2026-10-01.json"
+        self.snapshot.parent.mkdir(parents=True)
+        self.snapshot.write_text(
+            json.dumps(
+                {
+                    "snapshot_id": "champions-reg-m-d-2026-10-01",
+                    "temporal_status": "current",
+                    "generated_at": "2026-10-01T00:00:00Z",
+                    "verified_on": "2026-10-01",
+                    "format": {"active_window": {"end": "2026-12-02T01:59:00Z"}},
+                    "sources": [{"fetched_at": "2026-10-01T00:00:00Z"}],
+                },
+                indent=2,
+            )
+        )
+        registry = self.root / self.module.REGISTRY_PATH
+        registry.parent.mkdir(parents=True)
+        registry.write_text(
+            yaml.safe_dump(
+                {
+                    "sources": [
+                        {
+                            "role": "official_regulation",
+                            "temporal_status": "current",
+                            "canonical_url": page_url,
+                            "freshness": {"max_age_days": 30},
+                        }
+                    ]
+                }
+            )
+        )
+        entries = self.module.champions_regulation_entries(
+            json.loads(self.pages[self.module.FEED_URL])
+        )
+        self.module.write_baseline(self.root, entries, "2026-10-01")
+        with mock.patch.object(self.module, "fetch", self.fetch):
+            self.module.collect_evidence(entries, self.root / self.module.EVIDENCE_ROOT)
+        self.before = self.snapshot.read_text()
+
+    def fetch(self, url: str) -> bytes:
+        page = self.pages[url]
+        if isinstance(page, Exception):
+            raise page
+        return page.encode()
+
+    def refresh(self) -> list[str]:
+        with mock.patch.object(self.module, "fetch", self.fetch):
+            return self.module.refresh_source(self.root, self.out, self.NOW)
+
+    def test_identical_pages_move_only_the_two_check_dates(self):
+        self.assertEqual(self.refresh(), [])
+
+        expected = self.before.replace(
+            '"fetched_at": "2026-10-01T00:00:00Z"', '"fetched_at": "2026-10-25T09:23:05Z"'
+        ).replace('"verified_on": "2026-10-01"', '"verified_on": "2026-10-25"')
+        self.assertEqual(self.snapshot.read_text(), expected)
+
+    def test_changed_missing_or_empty_pages_are_reported_and_not_recorded(self):
+        cases = {
+            "changed": (self.page_url, self.pages[self.page_url].replace("45", "60"), "+Turn Time: 60"),
+            "empty": (self.page_url, "", "-Turn Time: 45 seconds"),
+            "list without items": (self.LIST_URL, "<p>Maintenance</p>", "not found on the live page"),
+        }
+        for name, (url, page, expected) in cases.items():
+            with self.subTest(name), mock.patch.dict(self.pages, {url: page}):
+                differences = self.refresh()
+                self.assertIn(expected, "\n".join(differences))
+                self.assertIn(expected, self.module.render_refresh_issue(differences))
+                self.assertEqual(self.snapshot.read_text(), self.before)
+
+    def test_failed_fetch_or_feed_change_stops_the_refresh(self):
+        changed_feed = json.dumps({"data": [feed_item("900", "Regulation Set M-D", pub=200)]})
+        for url, page, error in (
+            (self.LIST_URL, OSError("HTTP 503"), OSError),
+            (self.module.FEED_URL, changed_feed, ValueError),
+        ):
+            with self.subTest(url=url), mock.patch.dict(self.pages, {url: page}):
+                with self.assertRaises(error):
+                    self.refresh()
+                self.assertEqual(self.snapshot.read_text(), self.before)
+
+    def test_evidence_nobody_committed_does_not_count_as_unchanged(self):
+        for path in (self.root / self.module.EVIDENCE_ROOT).iterdir():
+            path.unlink()
+
+        self.assertEqual(len(self.refresh()), 2)
+        self.assertEqual(self.snapshot.read_text(), self.before)
+
+    def test_the_current_source_has_checked_in_evidence(self):
+        _path, snapshot = self.module._current_snapshot(REPO_ROOT)
+        entry_id = snapshot["sources"][0]["url"].rsplit("/", 1)[1].removesuffix(".html")
+        page = REPO_ROOT / self.module.EVIDENCE_ROOT / f"official-page-{entry_id}.md"
+
+        self.assertTrue(page.is_file(), "the refresh needs the current page's evidence")
 
 
 class DraftTimingTests(unittest.TestCase):
@@ -361,7 +488,7 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
         self.assertIn('"$current" != "$SIGNATURE"', recheck["run"])
 
     def test_checkouts_do_not_persist_credentials(self):
-        for job_name in ("watch", "draft"):
+        for job_name in ("watch", "draft", "refresh"):
             checkout = self.workflow["jobs"][job_name]["steps"][0]
             with self.subTest(job=job_name):
                 self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
@@ -374,7 +501,9 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
         self.assertIn("needs.watch.outputs.changed == 'true'", draft["if"])
         self.assertIn("needs.watch.outputs.draft_exists != 'true'", draft["if"])
         self.assertIn("needs.watch.outputs.draft_ready == 'true'", draft["if"])
-        opened, valid = push_step["run"].split('if [ "$VALIDATION" = "success" ]; then')
+        self.assertEqual(push_step["run"], "bash tools/open_automation_pr.sh")
+        script = (REPO_ROOT / "tools/open_automation_pr.sh").read_text()
+        opened, valid = script.split('if [ "$VALIDATION" = "success" ]; then')
         self.assertIn("gh pr create", opened)
         self.assertIn("--draft", opened)
         self.assertNotIn("gh pr merge", opened)
@@ -383,11 +512,33 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
             self.assertIn(f"gh workflow run {started}", valid)
             workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / started).read_text())
             self.assertIn("workflow_dispatch", workflow_triggers(workflow))
-        self.assertIn("github_pat_", push_step["run"])
-        self.assertLess(
-            push_step["run"].index("git diff --cached | grep"),
-            push_step["run"].index("git push"),
+        self.assertNotIn("--admin", script)
+        self.assertIn("github_pat_", script)
+        self.assertLess(script.index("git diff --cached | grep"), script.index("git push"))
+
+    def test_refresh_publishes_only_an_unchanged_source_and_reports_the_rest(self):
+        refresh = self.workflow["jobs"]["refresh"]
+        steps = {step["name"]: step for step in refresh["steps"]}
+        unchanged = "steps.recheck.outputs.unchanged == 'true'"
+        publish = steps["Push the branch and open the pull request"]
+        report = steps["Open or update the source refresh issue"]
+
+        self.assertIn("needs.watch.outputs.changed != 'true'", refresh["if"])
+        self.assertIn("needs.watch.outputs.refresh_due == 'true'", refresh["if"])
+        for name in ("refresh_due", "refresh_due_at", "refresh_due_date"):
+            self.assertIn(name, self.workflow["jobs"]["watch"]["outputs"])
+        self.assertEqual(refresh["permissions"], self.workflow["jobs"]["draft"]["permissions"])
+        self.assertEqual(steps["Regenerate and validate"]["if"], unchanged)
+        self.assertIn("tools/validate.py --scope core", steps["Regenerate and validate"]["run"])
+        self.assertEqual(publish["if"], unchanged)
+        self.assertEqual(publish["run"], "bash tools/open_automation_pr.sh")
+        self.assertTrue(
+            publish["env"]["BRANCH"].startswith("automation/regulation-watch/refresh-")
         )
+        self.assertTrue(report["if"].startswith("failure()"))
+        self.assertIn("steps.recheck.outputs.unchanged == 'false'", report["if"])
+        # The watch job closes issues whose title lacks this marker.
+        self.assertIn("refresh due $DUE_AT", report["run"])
 
     def test_dispatched_checks_are_reported_where_the_pull_request_counts_them(self):
         for filename, check in (
