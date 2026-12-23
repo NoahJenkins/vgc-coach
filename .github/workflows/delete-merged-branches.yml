@@ -1,0 +1,49 @@
+name: Delete Merged Branches
+
+# "Automatically delete head branches" does nothing when GITHUB_TOKEN queued the
+# merge, which is how Dependabot and regulation-watch pull requests merge. That
+# merge starts no workflow either, so this runs on a schedule.
+on:
+  schedule:
+    - cron: "41 10 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: delete-merged-branches
+  cancel-in-progress: false
+
+jobs:
+  delete:
+    name: delete
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      # A branch goes only when its tip is exactly the head that a pull request
+      # merged, and no open pull request uses it as head or base.
+      - name: Delete branches whose pull request merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git init -q .
+          branches="$(gh api --paginate "repos/$GITHUB_REPOSITORY/branches" --jq '.[] | "\(.commit.sha) \(.name)"')"
+          while read -r sha branch; do
+            if [ -z "$branch" ] || [ "$branch" = "main" ]; then continue; fi
+            merged="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state merged --limit 100 \
+              --json number,headRefOid,isCrossRepository \
+              --jq "[.[] | select(.headRefOid == \"$sha\" and (.isCrossRepository | not))][0].number // empty")"
+            if [ -z "$merged" ]; then continue; fi
+            open="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq length)"
+            stacked="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$branch" --state open --json number --jq length)"
+            if [ "$open" != "0" ] || [ "$stacked" != "0" ]; then continue; fi
+            # The lease makes GitHub refuse if the branch moved since it was listed.
+            git push --force-with-lease="refs/heads/$branch:$sha" "$remote" ":refs/heads/$branch"
+            echo "Deleted $branch at $sha (merged in #$merged)."
+          done <<<"$branches"
