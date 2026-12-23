@@ -1,0 +1,46 @@
+{
+  "snapshot_id": "champions-reg-m-d-2026-12-23",
+  "temporal_status": "current",
+  "generated_at": "2026-12-23T21:04:00Z",
+  "verified_on": "2026-12-23",
+  "format": {
+    "game": "pokemon-champions",
+    "battle_mode": "doubles",
+    "regulation_id": "regulation-m-d",
+    "rules_version": "2026-12-02",
+    "mechanics": ["mega-evolution"],
+    "active_window": {
+      "start": "2026-12-02T02:00:00Z",
+      "end": "2027-03-03T01:59:00Z"
+    },
+    "held_item_rules": {
+      "duplicates_allowed": false
+    },
+    "timers_seconds": {
+      "match": 1200,
+      "player": 420,
+      "turn": 45,
+      "team_preview": 90
+    }
+  },
+  "sources": [
+    {
+      "source_id": "regulation-set-m-d",
+      "kind": "official",
+      "label": "Regulation Set M-D",
+      "url": "https://news.pokemon-home.com/en/page/878.html",
+      "fetched_at": "2026-12-23T21:04:00Z"
+    }
+  ],
+  "notes": [
+    "The official Pokémon HOME page (Regulation Set M-D, Updated December 2) states the window as Wednesday, December 2, 2026, 02:00 UTC to Wednesday, March 3, 2027, 01:59 UTC.",
+    "The page says only the Pokémon listed in Eligible Pokémon are eligible, and that Greninja with the Battle Bond Ability is eligible; its Ability cannot be trained to change from Battle Bond.",
+    "The page says Mega Evolution is allowed once per battle and names four newly allowed Mega Evolutions: Mega Latias, Mega Latios, Mega Heatran, and Mega Tatsugiri.",
+    "The page says duplicate held items are not allowed. Its eligible held items list, 178 items, is published at https://web-view.app.pokemonchampions.jp/battle/pages/events/rs179440087330payxlf/en/item.html.",
+    "The page announces Ranked Battles and states neither a battle mode nor a rules version. Doubles (this repo coaches VGC) and the rules version (the page's update date) are repository conventions, not official facts.",
+    "The page states timers of 20 minutes total, 7 minutes per player, 45 seconds per turn, and 90 seconds preview.",
+    "The eligible Pokémon list is published at https://web-view.app.pokemonchampions.jp/battle/pages/events/rs179440087330payxlf/en/pokemon.html.",
+    "The HOME feed entry gives a start time one week earlier than the page text; this snapshot uses the page text.",
+    "Recheck the official source live before present-tense coaching or exact species, move, ability, item, or mechanic claims."
+  ]
+}
