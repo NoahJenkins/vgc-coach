@@ -503,7 +503,7 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
         self.assertIn("needs.watch.outputs.draft_ready == 'true'", draft["if"])
         self.assertEqual(push_step["run"], "bash tools/open_automation_pr.sh")
         script = (REPO_ROOT / "tools/open_automation_pr.sh").read_text()
-        opened, valid = script.split('if [ "$VALIDATION" = "success" ]; then')
+        opened, valid = script.rsplit('if [ "$VALIDATION" = "success" ]; then', 1)
         self.assertIn("gh pr create", opened)
         self.assertIn("--draft", opened)
         self.assertNotIn("gh pr merge", opened)
@@ -512,6 +512,13 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
             self.assertIn(f"gh workflow run {started}", valid)
             workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / started).read_text())
             self.assertIn("workflow_dispatch", workflow_triggers(workflow))
+        # Only a pull request whose checks this script starts may skip its own;
+        # a failed draft needs them when a person marks it ready.
+        marked, unmarked = script.split("git commit -q")[1:]
+        self.assertIn('-m "[skip ci]"', marked)
+        self.assertNotIn("[skip ci]", unmarked)
+        self.assertIn('--subject "$TITLE (#${url##*/})"', valid)
+        self.assertIn("--body", valid)
         self.assertNotIn("--admin", script)
         self.assertIn("github_pat_", script)
         self.assertLess(script.index("git diff --cached | grep"), script.index("git push"))

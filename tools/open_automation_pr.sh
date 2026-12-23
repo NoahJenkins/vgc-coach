@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Publish the working tree as a pull request from a workflow that nobody watches.
 #
-# A pull request opened with GITHUB_TOKEN does not start its own checks. With
-# VALIDATION=success this script starts them and queues the merge. With any other
-# value the pull request stays a draft for a person.
+# GitHub holds the pull_request runs of a pull request opened with GITHUB_TOKEN
+# until a person approves them, and marks them failed when it merges first. With
+# VALIDATION=success this script prevents those runs, starts the checks itself,
+# and queues the merge. With any other value the pull request stays a draft for a
+# person.
 #
 # Needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_OUTPUT, BRANCH, TITLE, BODY_FILE, and
 # VALIDATION. Writes `already_open` and `url` to GITHUB_OUTPUT.
@@ -22,7 +24,13 @@ if git diff --cached | grep -qE '(gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-
   echo "The change contains credential-like content; not publishing." >&2
   exit 1
 fi
-git commit -q -m "$TITLE"
+if [ "$VALIDATION" = "success" ]; then
+  # Stops the held pull_request runs. workflow_dispatch ignores the marker.
+  git commit -q -m "$TITLE" -m "[skip ci]"
+else
+  # No marker: marking this draft ready must start the checks.
+  git commit -q -m "$TITLE"
+fi
 # Forced: a retry replaces the branch that an earlier run of the same job left.
 git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
 
@@ -42,5 +50,7 @@ if [ "$VALIDATION" = "success" ]; then
   gh workflow run site-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
   gh workflow run plugin-package-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
   gh workflow run review-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f pr="${url##*/}"
-  gh pr merge "$url" --auto --squash
+  # The default squash message would copy the skip marker to main.
+  gh pr merge "$url" --auto --squash --subject "$TITLE (#${url##*/})" \
+    --body "Published by tools/open_automation_pr.sh."
 fi
