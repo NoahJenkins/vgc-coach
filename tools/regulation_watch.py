@@ -264,6 +264,12 @@ def extract_eligible_pokemon(html_text: str) -> list[str]:
     return [row[2] for row in rows if isinstance(row, list) and len(row) >= 3 and row[1]]
 
 
+def extract_eligible_held_items(html_text: str) -> list[str]:
+    """The official item list marks each entry with a katakana middle dot."""
+    text, _links = extract_page(html_text)
+    return [line[1:].strip() for line in text.splitlines() if line.startswith("・")]
+
+
 def collect_evidence(report: dict[str, Any], out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
@@ -286,12 +292,17 @@ def collect_evidence(report: dict[str, Any], out_dir: Path) -> list[Path]:
         for link in links:
             if urlsplit(link).hostname != "web-view.app.pokemonchampions.jp":
                 continue
-            names = extract_eligible_pokemon(fetch(link).decode("utf-8", errors="replace"))
-            if names:
-                roster_path = out_dir / f"eligible-pokemon-{entry_id}.json"
+            linked_html = fetch(link).decode("utf-8", errors="replace")
+            for kind, names in (
+                ("pokemon", extract_eligible_pokemon(linked_html)),
+                ("held-items", extract_eligible_held_items(linked_html)),
+            ):
+                if not names:
+                    continue
+                roster_path = out_dir / f"eligible-{kind}-{entry_id}.json"
                 roster_path.write_text(
                     json.dumps(
-                        {"source_url": link, "eligible_pokemon": names},
+                        {"source_url": link, f"eligible_{kind.replace('-', '_')}": names},
                         indent=2,
                         ensure_ascii=False,
                     )

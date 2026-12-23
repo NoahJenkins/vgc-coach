@@ -50,3 +50,22 @@ jobs:
           # pull_request checkout is the test merge commit, so its first parent is
           # exactly the base the PR is tested against.
           FORMAT_FRESHNESS_BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+
+  # A pull request does not list check runs from workflow_dispatch, so a
+  # dispatched run also reports its result as a commit status of the same name.
+  report-dispatched:
+    needs: plugin-package-check
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Report the result to the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.plugin-package-check.result == 'success' && 'success' || 'failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state="$STATE" -f context=plugin-package-check -f target_url="$RUN_URL"

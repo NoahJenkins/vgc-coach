@@ -136,6 +136,14 @@ class RegulationFetchBoundaryTests(unittest.TestCase):
         self.assertEqual(self.module.extract_eligible_pokemon(page), ["Venusaur"])
         self.assertEqual(self.module.extract_eligible_pokemon("<p>none</p>"), [])
 
+    def test_eligible_held_items_are_read_from_the_official_list(self):
+        page = "<h1>Eligible Held Items</h1><div><p>・Cheri Berry</p><p>・King’s Rock</p></div>"
+
+        self.assertEqual(
+            self.module.extract_eligible_held_items(page), ["Cheri Berry", "King’s Rock"]
+        )
+        self.assertEqual(self.module.extract_eligible_held_items("<p>none</p>"), [])
+
 
 class SourceRefreshTests(unittest.TestCase):
     def setUp(self):
@@ -380,6 +388,26 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
             push_step["run"].index("git diff --cached | grep"),
             push_step["run"].index("git push"),
         )
+
+    def test_dispatched_checks_are_reported_where_the_pull_request_counts_them(self):
+        for filename, check in (
+            ("site-ci.yml", "site-build"),
+            ("plugin-package-ci.yml", "plugin-package-check"),
+        ):
+            with self.subTest(filename=filename):
+                workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / filename).read_text())
+                report = workflow["jobs"]["report-dispatched"]
+                self.assertEqual(report["needs"], check)
+                self.assertEqual(
+                    report["if"], "always() && github.event_name == 'workflow_dispatch'"
+                )
+                self.assertEqual(report["permissions"], {"statuses": "write"})
+                step = report["steps"][0]
+                self.assertEqual(
+                    step["env"]["STATE"],
+                    f"${{{{ needs.{check}.result == 'success' && 'success' || 'failure' }}}}",
+                )
+                self.assertIn(f"context={check}", step["run"])
 
     def test_required_checks_start_when_a_draft_is_marked_ready(self):
         for path in (".github/workflows/site-ci.yml", ".github/workflows/plugin-package-ci.yml"):

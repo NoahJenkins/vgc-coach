@@ -44,6 +44,13 @@ Replace `<old>` and `<new>` with regulation ids such as `m-c` and `m-d`.
 | `docs/evals/*-live-checklist.md` | Update the regulation name, window, and snapshot and legality paths. |
 | `tests/test_format_freshness.py`, `tests/test_source_registry.py`, `tests/test_ingest_battle_state.py` | Update the checked-in regulation ids, windows, and URLs. |
 
+The official pages do not state these values. They are repository conventions, so put them under a "Repository Conventions" heading in the legality note and say so in the snapshot notes, never under a "Verified" heading:
+
+- `battle_mode: doubles`: this repo coaches VGC, which is played in Doubles.
+- `rules_version`: the official page's publication or update date.
+
+Take the eligible held items from the page's linked item list, collected as `eligible-held-items-<id>.json`.
+
 Find the remaining references with:
 
 ```bash
