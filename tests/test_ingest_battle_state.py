@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import functools
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -48,10 +52,52 @@ def minimal_document() -> dict:
     }
 
 
+@functools.cache
+def load_cli(cli_path: Path) -> types.ModuleType:
+    """Execute one CLI copy as its own module, without writing __pycache__."""
+    module = types.ModuleType("battle_state_cli_" + cli_path.parents[1].name.replace("-", "_"))
+    module.__file__ = str(cli_path)
+    # dataclasses looks the defining module up in sys.modules.
+    sys.modules[module.__name__] = module
+    exec(compile(cli_path.read_bytes(), str(cli_path), "exec"), module.__dict__)
+    return module
+
+
 class BattleStateIngestionTests(unittest.TestCase):
     maxDiff = None
 
     def run_cli(
+        self,
+        input_path: str,
+        *arguments: str,
+        stdin: bytes | None = None,
+        cli_path: Path = CLI_PATH,
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Call the CLI's main() in this process.
+
+        The cases below need about 200 runs. A new interpreter for each one was
+        most of the CPU time of the whole test suite.
+        test_every_cli_runs_as_a_script covers the real process boundary.
+        """
+        argv = [input_path, *arguments]
+        stdout, stderr = io.BytesIO(), io.BytesIO()
+        with mock.patch.multiple(
+            sys,
+            stdin=io.TextIOWrapper(io.BytesIO(stdin or b""), encoding="utf-8"),
+            stdout=io.TextIOWrapper(stdout, encoding="utf-8", write_through=True),
+            stderr=io.TextIOWrapper(
+                stderr, encoding="utf-8", errors="backslashreplace", write_through=True
+            ),
+        ):
+            returncode = load_cli(cli_path).main(argv)
+            # Detached so that closing the wrappers keeps the captured bytes.
+            sys.stdout.detach()
+            sys.stderr.detach()
+        return subprocess.CompletedProcess(
+            argv, returncode, stdout.getvalue(), stderr.getvalue()
+        )
+
+    def run_script(
         self,
         input_path: str,
         *arguments: str,
@@ -77,6 +123,19 @@ class BattleStateIngestionTests(unittest.TestCase):
             input_path = Path(tmp) / "battle.json"
             input_path.write_text(json.dumps(document))
             return self.run_cli(str(input_path), *arguments, cli_path=cli_path)
+
+    def test_every_cli_runs_as_a_script(self):
+        valid = json.dumps(minimal_document()).encode()
+        for cli_path in ALL_CLI_PATHS:
+            for payload, returncode in ((valid, 0), (b'{"schema_version":', 2)):
+                with self.subTest(cli=cli_path, returncode=returncode):
+                    script = self.run_script("-", stdin=payload, cli_path=cli_path)
+                    in_process = self.run_cli("-", stdin=payload, cli_path=cli_path)
+
+                    self.assertEqual(script.returncode, returncode)
+                    self.assertEqual(script.returncode, in_process.returncode)
+                    self.assertEqual(script.stdout, in_process.stdout)
+                    self.assertEqual(script.stderr, in_process.stderr)
 
     def test_schema_is_draft_2020_12_with_stable_identifier(self):
         schema = json.loads(SCHEMA_PATH.read_text())
@@ -699,42 +758,36 @@ class BattleStateIngestionTests(unittest.TestCase):
         ]
         date_pattern = schema["$defs"]["rfc3339DateTime"]["pattern"]
 
-        def javascript_matches(pattern: str, value: str) -> bool:
-            completed = subprocess.run(
-                [
-                    node,
-                    "-e",
-                    "const [p,v]=process.argv.slice(1); process.exit(new RegExp(p, 'u').test(v) ? 0 : 1)",
-                    pattern,
-                    value,
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
-            self.assertIn(completed.returncode, (0, 1), completed.stderr.decode())
-            return completed.returncode == 0
-
-        for pattern in anchored_patterns:
-            with self.subTest(pattern=pattern):
-                self.assertTrue(javascript_matches(pattern, "regulation-m-b"))
-                self.assertFalse(javascript_matches(pattern, "regulation-m-b\n"))
-        self.assertTrue(javascript_matches(reveal_pattern, "useful evidence"))
-        self.assertFalse(javascript_matches(reveal_pattern, "\u0085"))
-        for value in (
-            "2026-08-06T24:00:00Z",
-            "2026-08-06T12:00:00+00:60",
-            "0000-01-01T00:00:00Z",
-        ):
-            with self.subTest(date=value):
-                self.assertFalse(javascript_matches(date_pattern, value))
-        for value in (
-            "2026-08-06T23:59:59+23:59",
-            "2026-12-31T23:59:60Z",
-            "2026-08-06t12:00:00.123456789z",
-        ):
-            with self.subTest(date=value):
-                self.assertTrue(javascript_matches(date_pattern, value))
+        cases = [
+            *((pattern, "regulation-m-b", True) for pattern in anchored_patterns),
+            *((pattern, "regulation-m-b\n", False) for pattern in anchored_patterns),
+            (reveal_pattern, "useful evidence", True),
+            (reveal_pattern, "\u0085", False),
+            (date_pattern, "2026-08-06T24:00:00Z", False),
+            (date_pattern, "2026-08-06T12:00:00+00:60", False),
+            (date_pattern, "0000-01-01T00:00:00Z", False),
+            (date_pattern, "2026-08-06T23:59:59+23:59", True),
+            (date_pattern, "2026-12-31T23:59:60Z", True),
+            (date_pattern, "2026-08-06t12:00:00.123456789z", True),
+        ]
+        completed = subprocess.run(
+            [
+                node,
+                "-e",
+                "const cases = JSON.parse(process.argv[1]); console.log(JSON.stringify("
+                "cases.map(([pattern, value]) => new RegExp(pattern, 'u').test(value))))",
+                json.dumps(cases),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr.decode())
+        matches = json.loads(completed.stdout)
+        self.assertEqual(len(matches), len(cases))
+        for (pattern, value, expected), matched in zip(cases, matches):
+            with self.subTest(pattern=pattern, value=value):
+                self.assertEqual(matched, expected)
 
     def test_outcome_result_is_from_self_perspective_and_matches_winner(self):
         invalid_outcomes = (
