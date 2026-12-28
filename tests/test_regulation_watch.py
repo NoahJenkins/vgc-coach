@@ -513,14 +513,19 @@ class PublishScriptTests(unittest.TestCase):
     def test_credential_check_reads_the_whole_change(self):
         token = "ghp_" + "FAKE" * 9
         large = "filler line\n" * 30_000
-        for files in ({"a.txt": token}, {"a.txt": token, "b.txt": large}, {"a.txt": large + token}):
-            with self.subTest(size=sum(map(len, files.values()))):
+        for files in (
+            {"a.txt": token},
+            {"a.txt": token, "b.txt": large},
+            {"a.txt": large + token},
+            {"a.bin": "\0" + token},
+        ):
+            with self.subTest(files=list(files), size=sum(map(len, files.values()))):
                 result, pushed, calls = self.publish(files)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("credential-like", result.stderr)
                 self.assertEqual((pushed, calls), ("", ""))
 
-        result, pushed, _calls = self.publish({"b.txt": large})
+        result, pushed, _calls = self.publish({"b.txt": large, "b.bin": "\0"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("automation/x", pushed)
 
