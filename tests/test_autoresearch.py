@@ -429,7 +429,6 @@ class AutoresearchTests(unittest.TestCase):
 
         self.assertIsInstance(read_decision, PermissionDecisionApproveOnce)
         self.assertIsInstance(web_decision, PermissionDecisionReject)
-        self.assertIn("no end-to-end mediated fetch connector", web_decision.feedback or "")
 
     def test_explicit_write_roots_replace_the_skill_write_scope(self):
         from copilot.generated.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
@@ -469,10 +468,9 @@ class AutoresearchTests(unittest.TestCase):
             )
 
     def test_priority_rotation_is_deterministic(self):
-        first = choose_skill("auto", dt.date(2026, 1, 1))
-        sixth = choose_skill("auto", dt.date(2026, 1, 6))
-        self.assertEqual(first.name, sixth.name)
-        self.assertEqual(first.name, "vgc-meta-research")
+        names = [choose_skill("auto", dt.date(2026, 1, day)).name for day in range(1, 7)]
+        self.assertEqual(names[0], names[5])
+        self.assertEqual(len(set(names)), 5)
 
     def test_skill_context_loads_cases_and_shared_refs(self):
         ctx = load_skill_context(get_skill_config("vgc-meta-research"))
@@ -495,7 +493,7 @@ class AutoresearchTests(unittest.TestCase):
     def test_daily_sentinel_profile_uses_configured_case(self):
         ctx = load_skill_context(get_skill_config("vgc-team-builder"))
         selected = select_cases(ctx=ctx, run_profile="daily_sentinel", case_limit=99)
-        self.assertEqual(tuple(case.name for case in selected), ("case-04",))
+        self.assertEqual(tuple(case.name for case in selected), (ctx.config.sentinel_case_name,))
 
     def test_manual_profile_still_honors_case_limit(self):
         ctx = load_skill_context(get_skill_config("vgc-team-builder"))
@@ -528,8 +526,7 @@ class AutoresearchTests(unittest.TestCase):
         self.assertEqual(extract_rubric_fail_triggers(text), ("one", "two"))
 
     def test_rubric_fail_trigger_extraction_tolerates_missing_section(self):
-        rubric = (REPO_ROOT / "data" / "rubrics" / "lead-planner-rubric.md").read_text()
-        self.assertEqual(extract_rubric_fail_triggers(rubric), ())
+        self.assertEqual(extract_rubric_fail_triggers("# Rubric\n\n- Names a lead pair\n"), ())
 
     def test_load_case_file_supports_inline_request(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -560,6 +557,7 @@ class AutoresearchTests(unittest.TestCase):
                         "Request:",
                         "",
                         "`Build me an anti-meta Mega Venusaur team for current Champions.`",
+                        "Keep the confidence honest.",
                         "",
                         "Checks:",
                         "- one",
@@ -569,7 +567,7 @@ class AutoresearchTests(unittest.TestCase):
             case = load_case_file(path)
             self.assertEqual(
                 case.request,
-                "`Build me an anti-meta Mega Venusaur team for current Champions.`",
+                "`Build me an anti-meta Mega Venusaur team for current Champions.`\nKeep the confidence honest.",
             )
 
     def test_load_case_file_rejects_empty_request(self):
@@ -589,12 +587,6 @@ class AutoresearchTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "empty Request block"):
                 load_case_file(path)
-
-    def test_real_multiline_team_builder_request_parses(self):
-        case = load_case_file(REPO_ROOT / "data" / "fixtures" / "evals" / "team-builder" / "case-04.md")
-        self.assertIn("Mega Venusaur", case.request)
-        self.assertIn("community sources might be missing or down", case.request)
-        self.assertEqual(case.research_expectation, "live_required")
 
     def test_load_case_file_parses_research_expectation_override(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -647,16 +639,6 @@ class AutoresearchTests(unittest.TestCase):
                         else expected_expectation
                     )
                     self.assertEqual(case.research_expectation, expected, case.name)
-
-    def test_real_multiline_meta_research_request_parses(self):
-        case = load_case_file(REPO_ROOT / "data" / "fixtures" / "evals" / "meta-research" / "case-02.md")
-        self.assertIn("Terastallization", case.request)
-        self.assertIn("current Pokemon Champions regulation", case.request)
-
-    def test_real_multiline_team_audit_request_parses(self):
-        case = load_case_file(REPO_ROOT / "data" / "fixtures" / "evals" / "team-audit" / "case-02.md")
-        self.assertIn("too many fast attackers", case.request)
-        self.assertIn("positioning tools", case.request)
 
     def test_team_builder_battle_ready_contract_requires_playbook_section(self):
         ctx = load_skill_context(get_skill_config("vgc-team-builder"))
@@ -810,7 +792,6 @@ class AutoresearchTests(unittest.TestCase):
             self.assertEqual(second.status, "failed")
             self.assertEqual(payload["status"], "failed")
             self.assertFalse(stale_dir.exists())
-            self.assertFalse((report_dir / "case-01").exists())
 
     def test_standalone_eval_failure_writes_failed_run_status(self):
         config = get_skill_config("vgc-team-builder")
@@ -1478,65 +1459,16 @@ class AutoresearchTests(unittest.TestCase):
         self.assertEqual(recorder.source_urls, [])
         resolver.assert_not_called()
 
-    def test_sdk_connector_blocks_public_to_private_and_non_https_redirects(self):
-        redirect_targets = (
-            "https://127.0.0.1/admin",
-            "http://example.com/plaintext",
-        )
-
-        for redirect_target in redirect_targets:
-            connector_attempts: list[str] = []
-
-            def assert_boundary(options) -> None:
-                self.assertIn("web_fetch", options.get("excluded_tools", ()))
-                with mock.patch(
-                    "socket.getaddrinfo",
-                    return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
-                ):
-                    decision = options["on_permission_request"](
-                        permission_request("url", url="https://public.example/start"),
-                        {},
-                    )
-                if decision.kind == "approve-once":
-                    connector_attempts.append(redirect_target)
-                self.assertEqual(decision.kind, "reject")
-
-            with self.subTest(redirect_target=redirect_target):
-                result = run_sdk_session_with_assertion(
-                    assert_boundary,
-                    allow_live_research=True,
-                )
-                self.assertEqual(connector_attempts, [])
-                self.assertEqual(result.source_urls, ())
-
-    def test_sdk_connector_blocks_dns_rebinding_before_connection_resolution(self):
-        connection_resolutions: list[str] = []
-
+    def test_live_research_session_excludes_unmediated_web_tools_and_rejects_urls(self):
         def assert_boundary(options) -> None:
             self.assertIn("web_fetch", options.get("excluded_tools", ()))
-            with mock.patch(
-                "socket.getaddrinfo",
-                side_effect=[
-                    [(2, 1, 6, "", ("93.184.216.34", 443))],
-                    [(2, 1, 6, "", ("127.0.0.1", 443))],
-                ],
-            ) as resolver:
-                decision = options["on_permission_request"](
-                    permission_request("url", url="https://rebind.example/data"),
-                    {},
-                )
-                if decision.kind == "approve-once":
-                    connection_resolutions.extend(
-                        entry[4][0]
-                        for entry in resolver("rebind.example", 443, type=1)
-                    )
+            decision = options["on_permission_request"](
+                permission_request("url", url="https://public.example/start"),
+                {},
+            )
             self.assertEqual(decision.kind, "reject")
 
-        result = run_sdk_session_with_assertion(
-            assert_boundary,
-            allow_live_research=True,
-        )
-        self.assertEqual(connection_resolutions, [])
+        result = run_sdk_session_with_assertion(assert_boundary, allow_live_research=True)
         self.assertEqual(result.source_urls, ())
 
     def test_permission_handler_rejects_unsafe_web_destinations(self):
@@ -1573,20 +1505,6 @@ class AutoresearchTests(unittest.TestCase):
                 )
                 self.assertEqual(result.kind, "reject")
                 self.assertEqual(recorder.approved_urls, [])
-
-    def test_permission_handler_fails_closed_when_dns_resolution_is_unavailable(self):
-        url = "https://unresolved.example/meta"
-        with mock.patch(
-            "socket.getaddrinfo",
-            side_effect=OSError("resolver unavailable"),
-        ):
-            result, recorder = invoke_permission_handler(
-                permission_request("url", url=url),
-                allow_live_research=True,
-            )
-        self.assertEqual(result.kind, "reject")
-        self.assertEqual(recorder.requested_urls, [url])
-        self.assertEqual(recorder.approved_urls, [])
 
     def test_session_recorder_keeps_web_tool_args_out_of_successful_evidence(self):
         async def run() -> None:

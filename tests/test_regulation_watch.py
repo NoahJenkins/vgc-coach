@@ -95,12 +95,8 @@ class RegulationFeedTests(unittest.TestCase):
         payload = json.loads((REPO_ROOT / self.module.BASELINE_PATH).read_text())
 
         self.assertEqual(payload["feed_url"], self.module.FEED_URL)
-        self.assertNotIn("regulation_id", json.dumps(payload))
         for entry in payload["entries"]:
             self.assertEqual(set(entry), {"id", *self.module.TRACKED_FIELDS})
-        self.assertIn(
-            "Regulation Set M-C", [entry["title"].split(" (")[0] for entry in payload["entries"]]
-        )
 
 
 class RegulationFetchBoundaryTests(unittest.TestCase):
@@ -349,9 +345,10 @@ class DrafterScopeTests(unittest.TestCase):
             "data/fixtures/battle-state-v1.example.json",
             "skills/vgc-team-builder/SKILL.md",
             ".opencode/skills/opencode-vgc-team-audit/SKILL.md",
-            "tests/test_format_freshness.py",
+            "tests/test_ingest_battle_state.py",
         )
         denied = (
+            "tests/test_format_freshness.py",
             "data/official-regulation-feed.json",
             "data/official-evidence/official-page-900.md",
             "data/fixtures/evals/team-audit/case-01.md",

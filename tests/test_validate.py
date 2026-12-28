@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,109 +25,74 @@ def load_validate_module():
 
 
 class ValidateTests(unittest.TestCase):
-    def test_scope_selects_expected_commands(self):
+    def test_scopes_run_every_test_file_and_every_check(self):
         module = load_validate_module()
 
-        core = module.build_validation_lanes(
-            "core",
-            python_executable="/controlled/python",
-            node_executable="controlled-node",
+        core, site, everything = (
+            [
+                [(" ".join(step.argv), step.working_directory.as_posix()) for step in lane]
+                for lane in module.build_validation_lanes(
+                    scope, python_executable="py", node_executable="node"
+                )
+            ]
+            for scope in ("core", "site", "all")
         )
-        site = module.build_validation_lanes(
-            "site",
-            python_executable="/controlled/python",
-            node_executable="controlled-node",
-        )
-        all_lanes = module.build_validation_lanes(
-            "all",
-            python_executable="/controlled/python",
-            node_executable="controlled-node",
+        split = "test_ingest_battle_state.py"
+        whole = sorted(
+            path.name for path in (REPO_ROOT / "tests").glob("test_*.py") if path.name != split
         )
 
-        self.assertEqual(
-            [(step.name, step.argv) for (step,) in core],
+        self.assertCountEqual(
+            core,
             [
-                *(
+                *([(f"py -m unittest discover -s tests -p {name}", ".")] for name in whole),
+                *([(f"py tools/run_test_shard.py {split} {part} 4", ".")] for part in (1, 2, 3, 4)),
+                [("py tools/render_source_registry_docs.py check", ".")],
+                [("py tools/check_format_freshness.py", ".")],
+                [
                     (
-                        f"tests/{path.name}",
-                        (
-                            "/controlled/python",
-                            "-m",
-                            "unittest",
-                            "discover",
-                            "-s",
-                            "tests",
-                            "-p",
-                            path.name,
-                        ),
-                    )
-                    for path in sorted((REPO_ROOT / "tests").glob("test_*.py"))
-                ),
-                (
-                    "source-registry render check",
-                    (
-                        "/controlled/python",
-                        "tools/render_source_registry_docs.py",
-                        "check",
-                    ),
-                ),
-                (
-                    "current-format freshness check",
-                    (
-                        "/controlled/python",
-                        "tools/check_format_freshness.py",
-                    ),
-                ),
-                (
-                    "battle-state example check",
-                    (
-                        "/controlled/python",
-                        "tools/ingest_battle_state.py",
+                        "py tools/ingest_battle_state.py "
                         "data/fixtures/battle-state-v1.example.json",
-                    ),
-                ),
-                (
-                    "generated-plugin drift check",
-                    (
-                        "/controlled/python",
-                        "tools/build_plugins.py",
-                        "check",
-                    ),
-                ),
+                        ".",
+                    )
+                ],
+                [("py tools/build_plugins.py check", ".")],
             ],
         )
-        self.assertEqual(
+        self.assertCountEqual(
+            site,
             [
-                [(step.name, step.argv, step.working_directory) for step in lane]
-                for lane in site
-            ],
-            [
-                [
-                    (
-                        "generated site trust-data check",
-                        (
-                            "/controlled/python",
-                            "tools/generate_site_trust_data.py",
-                            "check",
-                        ),
-                        Path("."),
-                    ),
-                ],
-                [
-                    (
-                        "production site build",
-                        ("controlled-node", "build.mjs"),
-                        Path("site"),
-                    ),
-                    (
-                        "site bundle budget check",
-                        ("/controlled/python", "tools/check_site_bundle.py"),
-                        Path("."),
-                    ),
-                ],
+                [("py tools/generate_site_trust_data.py check", ".")],
+                [("node build.mjs", "site"), ("py tools/check_site_bundle.py", ".")],
             ],
         )
-        self.assertEqual(all_lanes, (*core, *site))
+        self.assertEqual(everything, [*core, *site])
+
+    def test_parts_of_a_test_file_run_each_test_once_and_report_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tests = Path(tmp) / "tests"
+            tests.mkdir()
+            (tests / "test_sample.py").write_text(
+                "import unittest\n"
+                "class A(unittest.TestCase):\n"
+                "    def test_a(self): print('ran a')\n"
+                "    def test_b(self): print('ran b'); self.fail()\n"
+                "class B(unittest.TestCase):\n"
+                "    def test_c(self): print('ran c')\n"
+            )
+            runs = [
+                subprocess.run(
+                    [sys.executable, REPO_ROOT / "tools/run_test_shard.py", "test_sample.py", part, of],
+                    cwd=tmp,
+                    capture_output=True,
+                    text=True,
+                )
+                for part, of in (("1", "2"), ("2", "2"), ("4", "4"))
+            ]
+
+        self.assertEqual([run.stdout.split("\n")[:-1] for run in runs], [["ran a", "ran c"], ["ran b"], []])
+        # A part without tests fails, so a wrong part count cannot pass quietly.
+        self.assertEqual([run.returncode for run in runs], [0, 1, 5])
 
     def test_failure_stops_its_lane_but_not_the_others(self):
         module = load_validate_module()

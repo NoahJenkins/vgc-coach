@@ -45,7 +45,7 @@ Replace `<old>` and `<new>` with regulation ids such as `m-c` and `m-d`.
 | `skills/*/SKILL.md` | Update every link to the old legality note. |
 | `.opencode/skills/*/SKILL.md` | Update every link to the old legality note. The freshness check rejects wrappers that route to a historical note. |
 | `docs/evals/*-live-checklist.md` | Update the regulation name, window, and snapshot and legality paths. |
-| `tests/test_format_freshness.py`, `tests/test_source_registry.py`, `tests/test_ingest_battle_state.py` | Update the checked-in regulation ids, windows, and URLs. |
+| `tests/test_ingest_battle_state.py` | Update the checked-in regulation id. |
 
 The official pages do not state these values. They are repository conventions, so put them under a "Repository Conventions" heading in the legality note and say so in the snapshot notes, never under a "Verified" heading:
 

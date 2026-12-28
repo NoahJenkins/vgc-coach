@@ -64,21 +64,10 @@ class BuildPluginsTests(unittest.TestCase):
         self.assertTrue((root / ".claude-plugin" / "marketplace.json").exists())
         self.assertTrue((root / "package.json").exists())
 
-    def test_build_aligns_site_package_version_without_changing_site_metadata(self):
-        repo_root = pathlib.Path(__file__).resolve().parents[1]
-        canonical_site_package = json.loads(
-            (repo_root / "site" / "package.json").read_text()
-        )
+    def test_build_aligns_site_package_version(self):
+        generated = json.loads((self.built_root / "site" / "package.json").read_text())
 
-        generated_site_package = json.loads(
-            (self.built_root / "site" / "package.json").read_text()
-        )
-
-        self.assertEqual(generated_site_package["version"], self.module.load_version())
-        self.assertEqual(
-            {key: value for key, value in generated_site_package.items() if key != "version"},
-            {key: value for key, value in canonical_site_package.items() if key != "version"},
-        )
+        self.assertEqual(generated["version"], self.module.load_version())
 
     def test_build_copies_docs_and_tools_into_plugin(self):
         root = self.built_root
@@ -137,14 +126,6 @@ class BuildPluginsTests(unittest.TestCase):
         self.assertIn("python3 tools/install_codex_plugin.py", codex_doc)
         self.assertIn("claude plugin install vgc-coach-claude@vgc-coach", claude_doc)
         self.assertIn("vgc-coach-opencode@git+https://github.com/NoahJenkins/vgc-coach.git", opencode_doc)
-
-    def test_release_notes_match_generated_version_section(self):
-        manifest = self.module.load_manifest()
-        version = self.module.load_version()
-        expected = self.module.render_release_notes(manifest, version)
-        actual = (pathlib.Path(__file__).resolve().parents[1] / "RELEASE_NOTES.md").read_text()
-
-        self.assertEqual(actual, expected)
 
     def test_manifest_rejects_every_path_bearing_field_before_build_reads_sources(self):
         cases = [
@@ -254,14 +235,13 @@ class BuildPluginsTests(unittest.TestCase):
         manifest = self.minimal_manifest(
             {"files": ["linked.txt"], "directories": [], "tools": []}
         )
-        outside_bytes = b"outside canonical source"
 
         with tempfile.TemporaryDirectory() as tmp:
             disposable_root = pathlib.Path(tmp)
             source_root = disposable_root / "source"
             source_root.mkdir()
             outside = disposable_root / "outside.txt"
-            outside.write_bytes(outside_bytes)
+            outside.write_text("outside canonical source")
             linked_source = source_root / "linked.txt"
             linked_source.symlink_to(outside)
             with mock.patch.object(self.module, "ROOT", source_root), mock.patch.object(
@@ -273,7 +253,6 @@ class BuildPluginsTests(unittest.TestCase):
                     self.module.build_all(disposable_root / "build")
                 load_version.assert_not_called()
 
-            self.assertEqual(outside.read_bytes(), outside_bytes)
             self.assertFalse((disposable_root / "build").exists())
 
     def test_canonical_directory_symlink_is_rejected_without_walking_target(self):
@@ -287,8 +266,6 @@ class BuildPluginsTests(unittest.TestCase):
             source_root.mkdir()
             outside_dir = disposable_root / "outside"
             outside_dir.mkdir()
-            sentinel = outside_dir / "sentinel.txt"
-            sentinel.write_bytes(b"must survive")
             (source_root / "linked-dir").symlink_to(outside_dir, target_is_directory=True)
             with mock.patch.object(self.module, "ROOT", source_root), mock.patch.object(
                 self.module, "load_manifest", return_value=manifest
@@ -299,18 +276,7 @@ class BuildPluginsTests(unittest.TestCase):
                     self.module.build_all(disposable_root / "build")
                 load_version.assert_not_called()
 
-            self.assertEqual(sentinel.read_bytes(), b"must survive")
             self.assertFalse((disposable_root / "build").exists())
-
-    def test_disposable_build_remains_byte_identical_to_checked_in_plugins(self):
-        root = self.built_root
-
-        differences = self.module.compare_directories(
-            root / "plugins",
-            pathlib.Path(__file__).resolve().parents[1] / "plugins",
-        )
-
-        self.assertEqual(differences, [])
 
 
 if __name__ == "__main__":

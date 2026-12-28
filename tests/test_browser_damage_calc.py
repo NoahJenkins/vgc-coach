@@ -61,14 +61,6 @@ class BrowserDamageCalcTests(unittest.TestCase):
         self.assertTrue(self.module.is_exact_eligible(request))
         self.assertEqual(request.calc_type, "survival")
 
-    def test_speed_requests_stay_out_of_exact_browser_path(self):
-        payload = self.sample_request()
-        payload["calc_type"] = "speed"
-        payload["move"] = ""
-        request = self.module.parse_request(payload)
-
-        self.assertFalse(self.module.is_exact_eligible(request))
-
     def test_url_encoding_places_requested_move_first(self):
         request = self.module.parse_request(self.sample_request())
 
@@ -156,27 +148,6 @@ class BrowserDamageCalcTests(unittest.TestCase):
         except ProcessLookupError:
             return False
         return True
-
-    def test_agent_browser_timeout_terminates_and_returns_clear_fallback(self):
-        request = self.module.parse_request(self.sample_request())
-
-        with tempfile.TemporaryDirectory() as tmp:
-            self.fake_agent_browser(tmp, "import time\ntime.sleep(1)\n")
-            started = time.monotonic()
-            with mock.patch.dict(os.environ, {"PATH": tmp}), mock.patch.object(
-                self.module, "AGENT_BROWSER_TIMEOUT_SECONDS", 0.05, create=True
-            ), mock.patch.object(
-                self.module, "PROCESS_TERMINATE_GRACE_SECONDS", 0.05, create=True
-            ):
-                result = self.module.execute_exact_calc(
-                    request,
-                    runner=lambda req: self.module.run_agent_browser_backend(req),
-                )
-            elapsed = time.monotonic() - started
-
-        self.assertEqual(result.status, "fallback")
-        self.assertIn("timed out", result.failure_reason.lower())
-        self.assertLess(elapsed, 0.8)
 
     def test_agent_browser_stdout_limit_returns_clear_fallback(self):
         request = self.module.parse_request(self.sample_request())

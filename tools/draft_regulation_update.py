@@ -53,8 +53,6 @@ def allowed_write_roots(repo_root: Path = REPO_ROOT) -> tuple[Path, ...]:
         repo_root / "data/fixtures/team-build-request-v1.example.json",
         repo_root / "data/fixtures/battle-review-request-v1.example.json",
         repo_root / "data/fixtures/battle-state-v1.example.json",
-        repo_root / "tests/test_format_freshness.py",
-        repo_root / "tests/test_source_registry.py",
         repo_root / "tests/test_ingest_battle_state.py",
         repo_root / "docs/evals/meta-research-live-checklist.md",
         repo_root / "docs/evals/opencode-team-builder-live-checklist.md",
