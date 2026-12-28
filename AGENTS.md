@@ -107,6 +107,7 @@ Support skills and calc tooling should reinforce those core skills rather than p
 - Keep repo docs factual and aligned with the live tree.
 - Treat `README.md` as the stable repo overview, not the full operating manual for each skill.
 - When documenting current capability, describe what the repo actually supports today and keep future work clearly framed as future work.
+- Read GitHub data about many pull requests or runs with one `gh pr list --json` or `gh run list --json` call, or one GraphQL query. Do not loop `gh pr view` or `gh api` over them: each call takes about half a second.
 
 ## Review guidelines
 
