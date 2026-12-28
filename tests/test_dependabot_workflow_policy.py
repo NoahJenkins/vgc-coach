@@ -42,10 +42,9 @@ def iter_uses(node):
 
 
 # actions/* and github/* are the GitHub-owned orgs. The only other allowed
-# action is the pinned shared review workflow. A 40-char sha is required there
-# because a tag would not match the repo's NoahJenkins/.github@* pattern.
+# action is the shared review workflow. Each one is pinned to a full commit.
 ALLOWED_WORKFLOW_USES = re.compile(
-    r"^(?:actions/\S+|github/\S+|NoahJenkins/\.github@[0-9a-f]{40})$"
+    r"^(?:actions/\S+|github/\S+|NoahJenkins/\.github)@[0-9a-f]{40}$"
 )
 REVIEW_GATE_PIN = re.compile(
     r"uses: (NoahJenkins/\.github@[0-9a-f]{40} # v\d+\.\d+\.\d+)$", re.MULTILINE
@@ -205,8 +204,6 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
         )
         cases = (
             ("true", "github_actions", "version-update:semver-major", "merge"),
-            ("true", "github_actions", "version-update:semver-minor", "merge"),
-            ("true", "github_actions", "version-update:semver-patch", "merge"),
             ("false", "github_actions", "version-update:semver-major", "merge"),
             ("false", "github_actions", "", "merge"),
             ("true", "github_actions", "", "hold"),
@@ -236,7 +233,6 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
             step for step in steps if step["name"].startswith("Check changed files")
         )
 
-        self.assertIn("site/*", scope_step["run"])
         self.assertIn(".github/workflows/*", scope_step["run"])
         self.assertIn("tools/requirements-autoresearch.txt", scope_step["run"])
         self.assertIn("eligible=false", scope_step["run"])

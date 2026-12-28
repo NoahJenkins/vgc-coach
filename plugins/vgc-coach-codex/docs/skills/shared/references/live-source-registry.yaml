@@ -17,12 +17,6 @@ sources:
     active_window:
       start: "2026-12-02T02:00:00Z"
       end: "2027-03-03T01:59:00Z"
-    allowed_claim_types:
-      - legality
-      - mechanics
-      - format_dates
-      - held_item_rules
-      - timers
     required_for_minimum_stack: true
     freshness:
       max_age_days: 30
@@ -46,46 +40,12 @@ sources:
     fallback_if_unavailable:
       - Use the next current official Champions rules surface and label the swap explicitly.
       - If no current official rules source is available, do not make present-tense legality or mechanics claims.
-  - id: play-pokemon-transition-announcement
-    display_name: Play! Pokemon transition announcement
-    role: official_transition
-    source_kind: official
-    canonical_url: https://www.pokemon.com/uk/pokemon-news/play-pokemon-competitions-transition-to-pokemon-champions-on-april-and-may-2026
-    priority: 2
-    allowed_claim_types:
-      - event_timing
-      - transition_context
-    required_for_minimum_stack: false
-    freshness:
-      max_age_days: 30
-      policy: Re-check live before event timing or transition claims.
-    required_evidence_fields:
-      - source_id
-      - source_url
-      - fetched_at
-      - published_at
-      - claim_type
-    use_for:
-      - when official VGC events move to Champions
-      - historical context for the transition from Pokemon Scarlet and Violet to Pokemon Champions
-      - dated timing context for official play during April and May 2026
-    do_not_use_for:
-      - legality or mechanics overrides
-      - usage claims
-      - set tendency claims
-    fallback_if_unavailable:
-      - Use another dated official Play! Pokemon scheduling or transition source.
-      - If no official timing source is available, omit transition claims rather than guessing.
   - id: championsmeta
     display_name: ChampionsMeta
     role: tournament_meta
     source_kind: community
     canonical_url: https://championsmeta.io/
-    priority: 3
-    allowed_claim_types:
-      - tournament_usage
-      - top_teams
-      - current_snapshot
+    priority: 2
     required_for_minimum_stack: true
     freshness:
       max_age_days: 7
@@ -113,12 +73,7 @@ sources:
     role: broader_meta
     source_kind: community
     canonical_url: https://www.championslab.xyz/meta
-    priority: 4
-    allowed_claim_types:
-      - ladder_usage
-      - win_rate
-      - winning_teams
-      - core_pairs
+    priority: 3
     required_for_minimum_stack: true
     freshness:
       max_age_days: 7
@@ -147,13 +102,7 @@ sources:
     role: supporting_sets
     source_kind: supporting
     canonical_url: https://cdn.pikalytics.com/champions
-    priority: 5
-    allowed_claim_types:
-      - set_tendencies
-      - common_partners
-      - move_tendencies
-      - item_tendencies
-      - ability_tendencies
+    priority: 4
     required_for_minimum_stack: false
     freshness:
       max_age_days: 7
@@ -181,11 +130,7 @@ sources:
     role: editorial_context
     source_kind: editorial
     canonical_url: https://victoryroad.pro/
-    priority: 6
-    allowed_claim_types:
-      - event_context
-      - tournament_coverage
-      - editorial_interpretation
+    priority: 5
     required_for_minimum_stack: false
     freshness:
       max_age_days: 14

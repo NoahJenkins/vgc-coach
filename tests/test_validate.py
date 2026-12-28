@@ -49,13 +49,6 @@ class ValidateTests(unittest.TestCase):
                 *([(f"py tools/run_test_shard.py {split} {part} 4", ".")] for part in (1, 2, 3, 4)),
                 [("py tools/render_source_registry_docs.py check", ".")],
                 [("py tools/check_format_freshness.py", ".")],
-                [
-                    (
-                        "py tools/ingest_battle_state.py "
-                        "data/fixtures/battle-state-v1.example.json",
-                        ".",
-                    )
-                ],
                 [("py tools/build_plugins.py check", ".")],
             ],
         )

@@ -6,7 +6,7 @@ from .config import SkillConfig
 from .context import load_skill_context
 from .copilot_sdk import AUTORESEARCH_INSTALL_COMMAND, get_copilot_sdk_preflight_error
 from .evals import evaluate_skill
-from .reporting import current_timestamp, reset_report_dir, write_json, write_run_status, write_summary
+from .reporting import current_timestamp, reset_report_dir, write_result_artifacts, write_run_status
 from .results import StandaloneEvalResult
 
 
@@ -31,8 +31,6 @@ async def run_standalone_eval(
         errors=(),
     )
 
-    result_path = report_dir / "result.json"
-    summary_path = report_dir / "summary.md"
     preflight_error = get_copilot_sdk_preflight_error()
     if preflight_error:
         finished_at = current_timestamp()
@@ -46,19 +44,7 @@ async def run_standalone_eval(
             errors=(preflight_error,),
             install_hint=AUTORESEARCH_INSTALL_COMMAND,
         )
-        write_json(result_path, result.to_dict())
-        write_summary(summary_path, result.to_summary_markdown())
-        write_run_status(
-            report_dir,
-            kind=result.kind,
-            status=result.status,
-            started_at=started_at,
-            finished_at=finished_at,
-            summary=result.summary,
-            errors=result.errors,
-            result_path=result_path.resolve().as_posix(),
-            summary_path=summary_path.resolve().as_posix(),
-        )
+        write_result_artifacts(report_dir, result)
         return result
 
     try:
@@ -92,17 +78,5 @@ async def run_standalone_eval(
             errors=(f"{type(exc).__name__}: {exc}",),
         )
 
-    write_json(result_path, result.to_dict())
-    write_summary(summary_path, result.to_summary_markdown())
-    write_run_status(
-        report_dir,
-        kind=result.kind,
-        status=result.status,
-        started_at=started_at,
-        finished_at=result.finished_at,
-        summary=result.summary,
-        errors=result.errors,
-        result_path=result_path.resolve().as_posix(),
-        summary_path=summary_path.resolve().as_posix(),
-    )
+    write_result_artifacts(report_dir, result)
     return result

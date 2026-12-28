@@ -11,6 +11,9 @@ This is not a standalone app or ladder client. The shared coaching logic lives i
 - License: [Apache-2.0](./LICENSE)
 - Contributions: [CONTRIBUTING.md](./CONTRIBUTING.md)
 - Security reporting: [SECURITY.md](./SECURITY.md)
+- Release notes: [RELEASE_NOTES.md](./RELEASE_NOTES.md)
+- Repo rules for coding agents: [AGENTS.md](./AGENTS.md)
+- Meta snapshot format: [data/snapshots/README.md](./data/snapshots/README.md)
 
 ## Install As Plugin
 
@@ -101,32 +104,8 @@ This repo does not have a root application package to install for contributor/so
 
 - `git` to clone the repository
 - a supported AI tool such as Codex, Claude Code, or OpenCode
-- `python3` if you want to use the optional exact-calc helper at `tools/browser_damage_calc.py`
-
-### Install Core Dependencies
-
-#### macOS (Homebrew)
-
-```bash
-brew install git python node
-```
-
-#### Windows (PowerShell with `winget`)
-
-```powershell
-winget install --id Git.Git -e
-winget install --id Python.Python.3.12 -e
-winget install --id OpenJS.NodeJS.LTS -e
-```
-
-#### Linux (Debian/Ubuntu)
-
-```bash
-sudo apt update
-sudo apt install -y git python3 python3-venv python3-pip nodejs npm
-```
-
-For other Linux distributions, install the equivalent packages from your distro's package manager.
+- `python3` to install the Codex package, run the repository checks, and use the optional exact-calc helper at `tools/browser_damage_calc.py`; on Debian and Ubuntu, also install `python3-venv` for the checks
+- Node 24 or newer, only for site work and the full `python3 tools/validate.py` run
 
 ## Optional Setup
 
@@ -150,24 +129,6 @@ For other Linux distributions, install the equivalent packages from your distro'
 
 To adapt these skills for your own setup, use `skills/` as the source of truth and keep any AI-tool-specific wrappers minimal.
 
-## Core Coaching Tools
-
-The current focus is five core coaching skills:
-
-1. `vgc-meta-research`
-2. `vgc-team-builder`
-3. `vgc-team-audit`
-4. `vgc-lead-planner`
-5. `vgc-battle-review`
-
-Support skills reinforce that core layer:
-
-- `vgc-format-verifier`
-- `vgc-source-verifier`
-- `vgc-calcs-assistant`
-- `vgc-opponent-scout`
-- `vgc-practice-journal`
-
 ## Skill Catalog
 
 ### Core Focus Skills
@@ -190,18 +151,6 @@ Support skills reinforce that core layer:
 
 The repo already includes:
 
-- Shared coaching skill packages under `skills/`
-- Generated plugin packages under `plugins/`
-- Codex support under `.agents/skills/`
-- Codex marketplace metadata under `.agents/plugins/marketplace.json`
-- Claude Code support under `.claude/skills/`
-- Claude Code marketplace metadata under `.claude-plugin/marketplace.json`
-- OpenCode support under `opencode.json`, `.opencode/skills/`, and `.opencode/commands/`
-- OpenCode git-install metadata in the repo-root `package.json`
-- AI-tool-specific usage notes under `docs/runtime/`
-- Skill examples and references under `docs/skills/`
-- Eval test cases under `data/fixtures/evals/`
-- Scoring rubrics under `data/rubrics/`
 - Meta snapshot history under `data/snapshots/`
 - Helper tools under `tools/`
 - One repository validation entrypoint at `python3 tools/validate.py`
@@ -224,64 +173,3 @@ These are still in progress, not yet available:
 
 - Verify current meta, rules, and legality before presenting them as current.
 - Prefer official rules sources; use community sources only for trends and archetype interpretation.
-- Keep shared coaching logic AI-tool-neutral where possible.
-- Avoid duplicating skill logic into AI-tool-specific copies.
-- Judge skill changes against test cases and rubrics, not just cleaner wording.
-
-## Where To Start
-
-**For VGC players:**
-- [Skill Catalog](#skill-catalog): overview of what VGC Coach can help with today
-- [Install As Plugin](#install-as-plugin): fastest packaged install path
-
-**For developers and contributors:**
-- [Contribute From Source](#contribute-from-source): clone/open workflow for editing the repo
-- [Codex runtime](./docs/runtime/codex.md), [Claude Code runtime](./docs/runtime/claude-code.md), [OpenCode runtime](./docs/runtime/opencode.md): AI-tool-specific usage notes
-- [RELEASE_NOTES.md](./RELEASE_NOTES.md): generated release summary for the current packaged version
-- [AGENTS.md](./AGENTS.md): repo rules and project constraints
-- [CONTRIBUTING.md](./CONTRIBUTING.md): contribution scope and validation expectations
-- [SECURITY.md](./SECURITY.md): responsible disclosure guidance
-- [data/snapshots/README.md](./data/snapshots/README.md): meta snapshot artifact format
-
-## Repo Layout
-
-Abridged view of the main public-facing structure:
-
-```text
-vgc-coach/
-├── AGENTS.md
-├── CONTRIBUTING.md
-├── LICENSE
-├── README.md
-├── RELEASE_NOTES.md
-├── SECURITY.md
-├── VERSION
-├── .agents/
-│   ├── plugins/
-│   │   └── marketplace.json
-│   └── skills/
-├── .claude-plugin/
-│   └── marketplace.json
-├── .claude/
-│   ├── CLAUDE.md
-│   └── skills/
-├── .opencode/
-│   ├── commands/
-│   └── skills/
-├── opencode.json
-├── data/
-│   ├── fixtures/
-│   │   └── evals/
-│   ├── rubrics/
-│   └── snapshots/
-├── docs/
-│   ├── evals/
-│   ├── runtime/
-│   └── skills/
-├── plugins/
-│   ├── vgc-coach-codex/
-│   ├── vgc-coach-claude/
-│   └── vgc-coach-opencode/
-├── tools/
-└── skills/
-```

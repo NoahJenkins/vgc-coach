@@ -69,7 +69,7 @@ jobs:
 
           while IFS= read -r path; do
             case "$path" in
-              site/*|.github/workflows/*|tools/requirements-autoresearch.txt)
+              .github/workflows/*|tools/requirements-autoresearch.txt)
                 ;;
               *)
                 echo "Skipping auto-merge because $path is not a dependency manifest or workflow"
@@ -160,13 +160,9 @@ jobs:
               printf '%s\n' merge
               return 0
             fi
-            if [ "$ecosystem" = "github_actions" ]; then
-              case "$update_type" in
-                version-update:semver-major|version-update:semver-minor|version-update:semver-patch)
-                  printf '%s\n' merge
-                  return 0
-                  ;;
-              esac
+            if [ "$ecosystem" = "github_actions" ] && [ "$update_type" = "version-update:semver-major" ]; then
+              printf '%s\n' merge
+              return 0
             fi
             printf '%s\n' hold
           }

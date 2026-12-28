@@ -5,38 +5,14 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from autoresearch.config import DEFAULT_REPORT_ROOT, choose_skill, positive_int, parse_run_date
+from autoresearch.config import add_run_arguments, choose_skill, parse_run_date
 from autoresearch.standalone import run_standalone_eval
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate one vgc-coach skill against fixed cases.")
     parser.add_argument("--skill", default="auto", help="Skill name or auto")
-    parser.add_argument("--date", default=None, help="Run date override in YYYY-MM-DD format")
-    parser.add_argument(
-        "--provider",
-        choices=("github-token", "byok-openai"),
-        default="github-token",
-        help="Copilot SDK auth/provider mode",
-    )
-    parser.add_argument("--model", default=None, help="Model override")
-    parser.add_argument(
-        "--case-limit",
-        type=positive_int,
-        default=None,
-        help="Limit evals to the first N cases for smoke testing",
-    )
-    parser.add_argument(
-        "--session-timeout",
-        type=float,
-        default=900.0,
-        help="Per-model-call timeout in seconds",
-    )
-    parser.add_argument(
-        "--report-dir",
-        default=str(DEFAULT_REPORT_ROOT),
-        help="Base report directory",
-    )
+    add_run_arguments(parser)
     return parser.parse_args(argv)
 
 

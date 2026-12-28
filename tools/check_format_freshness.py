@@ -82,14 +82,14 @@ def _designation(
     window_path: tuple[str, ...],
     required: bool = False,
     default_status: str | None = None,
-) -> tuple[str, datetime, datetime] | None:
+) -> Iterable[tuple[str, str, datetime, datetime]]:
     status = payload.get("temporal_status", default_status)
     if status is None:
         if required:
             raise ValueError(
                 f"{label}: regulation-bearing artifacts require temporal_status"
             )
-        return None
+        return
     if status not in {"current", "historical"}:
         raise ValueError(f"{label}: temporal_status must be current or historical")
 
@@ -104,7 +104,7 @@ def _designation(
     end = _parse_utc(window.get("end"), label=f"{label}.active_window.end")
     if start > end:
         raise ValueError(f"{label}: active_window.start must not be after end")
-    return status, start, end
+    yield label, status, start, end
 
 
 def _regulation_window_path(payload: dict[str, Any]) -> tuple[str, ...]:
@@ -127,7 +127,7 @@ def _iter_designations(
     for index, source in enumerate(registry["sources"]):
         if not isinstance(source, dict):
             raise ValueError(f"{registry_path}: sources[{index}] must be a mapping")
-        result = _designation(
+        yield from _designation(
             source,
             label=f"{REGISTRY_PATH}:sources[{index}]",
             window_path=("active_window",),
@@ -136,9 +136,6 @@ def _iter_designations(
                 or str(source.get("id", "")).startswith("regulation-")
             ),
         )
-        if result:
-            status, start, end = result
-            yield f"{REGISTRY_PATH}:sources[{index}]", status, start, end
 
     snapshot_root = repo_root / SNAPSHOT_ROOT
     for path in sorted(snapshot_root.rglob("*.json")):
@@ -146,15 +143,12 @@ def _iter_designations(
         if not isinstance(payload, dict):
             raise ValueError(f"{path}: snapshot must be a mapping")
         relative = path.relative_to(repo_root).as_posix()
-        result = _designation(
+        yield from _designation(
             payload,
             label=relative,
             window_path=_regulation_window_path(payload),
             required=_has_regulation_id(payload),
         )
-        if result:
-            status, start, end = result
-            yield relative, status, start, end
 
     reference_root = repo_root / REFERENCE_ROOT
     for path in sorted(reference_root.glob("*.md")):
@@ -162,15 +156,12 @@ def _iter_designations(
         if payload is None:
             continue
         relative = path.relative_to(repo_root).as_posix()
-        result = _designation(
+        yield from _designation(
             payload,
             label=relative,
             window_path=("active_window",),
             required=bool(payload.get("regulation_id")),
         )
-        if result:
-            status, start, end = result
-            yield relative, status, start, end
 
     fixture_root = repo_root / FIXTURE_ROOT
     for path in sorted(fixture_root.rglob("*.example.json")):
@@ -178,7 +169,7 @@ def _iter_designations(
         if not isinstance(payload, dict):
             raise ValueError(f"{path}: example fixture must be a mapping")
         relative = path.relative_to(repo_root).as_posix()
-        result = _designation(
+        yield from _designation(
             payload,
             label=relative,
             window_path=_regulation_window_path(payload),
@@ -190,9 +181,6 @@ def _iter_designations(
                 "current" if payload.get("schema_version") == "battle-state-v1" else None
             ),
         )
-        if result:
-            status, start, end = result
-            yield relative, status, start, end
 
 
 def _has_regulation_id(payload: dict[str, Any]) -> bool:
@@ -233,8 +221,6 @@ def _runtime_reference_issues(repo_root: Path) -> tuple[str, ...]:
 
     issues: list[str] = []
     wrapper_root = repo_root / OPENCODE_SKILL_ROOT
-    if not wrapper_root.exists():
-        return ()
     reference_pattern = re.compile(r"champions-reg-[a-z0-9-]+-legality\.md")
     for path in sorted(wrapper_root.glob("*/SKILL.md")):
         for reference in sorted(set(reference_pattern.findall(path.read_text()))):
@@ -273,18 +259,6 @@ def find_time_expired_artifacts(
                 f"{end.isoformat().replace('+00:00', 'Z')}"
             )
     return tuple(expired)
-
-
-def find_expired_current_artifacts(
-    repo_root: Path = REPO_ROOT,
-    *,
-    now: datetime | None = None,
-) -> tuple[str, ...]:
-    """Time-based expiries plus runtime reference problems (strict view)."""
-    return (
-        *find_time_expired_artifacts(repo_root, now=now),
-        *_runtime_reference_issues(repo_root),
-    )
 
 
 def touched_format_artifacts(paths: Iterable[str]) -> tuple[str, ...]:
@@ -406,16 +380,9 @@ def write_window_report(
         )
 
 
-def _print_warning(message: str) -> None:
+def _print_warning(title: str, message: str) -> None:
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::warning title=Current format expires soon::{message}")
-    else:
-        print(f"Warning: {message}")
-
-
-def _print_stale_warning(message: str) -> None:
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::warning title=Current format is stale::{message}")
+        print(f"::warning title={title}::{message}")
     else:
         print(f"Warning: {message}")
 
@@ -468,7 +435,7 @@ def main(
         print(f"Format freshness check could not validate artifacts: {exc}")
         return 2
     for warning in expiring:
-        _print_warning(warning)
+        _print_warning("Current format expires soon", warning)
 
     blocking = list(runtime_issues)
     if time_expired:
@@ -476,7 +443,8 @@ def main(
         touched = touched_format_artifacts(paths) if paths is not None else None
         if touched == ():
             for item in time_expired:
-                _print_stale_warning(
+                _print_warning(
+                    "Current format is stale",
                     f"{item}. This change touches no format artifacts, so the check "
                     f"passes; follow {TRANSITION_RUNBOOK.as_posix()}."
                 )

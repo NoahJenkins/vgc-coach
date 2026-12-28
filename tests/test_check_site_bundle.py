@@ -72,14 +72,9 @@ class SiteBundleBudgetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_assets(root, {"index.js": bytes(range(256)) * 2000})
-            original = dict(self.module.BUNDLE_BUDGETS_BYTES)
             self.module.BUNDLE_BUDGETS_BYTES.update({".js": 10, ".css": 10})
-            try:
-                with contextlib.redirect_stdout(io.StringIO()) as output:
-                    exit_code = self.module.main(root)
-            finally:
-                self.module.BUNDLE_BUDGETS_BYTES.clear()
-                self.module.BUNDLE_BUDGETS_BYTES.update(original)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                exit_code = self.module.main(root)
 
         self.assertEqual(exit_code, 1)
         self.assertIn("Site bundle exceeds its budget", output.getvalue())

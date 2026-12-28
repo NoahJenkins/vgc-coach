@@ -153,15 +153,31 @@ def _timestamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _current_snapshot(repo_root: Path) -> tuple[Path, dict[str, Any]]:
+def current_snapshot(repo_root: Path) -> tuple[Path, dict[str, Any]]:
     current = []
-    for path in sorted((repo_root / SNAPSHOT_ROOT).glob("champions-reg-*.json")):
+    for path in sorted((repo_root / SNAPSHOT_ROOT).glob("*.json")):
         payload = json.loads(path.read_text())
-        if payload.get("temporal_status") == "current":
+        if isinstance(payload, dict) and payload.get("temporal_status") == "current":
             current.append((path, payload))
     if len(current) != 1:
-        raise ValueError("Expected exactly one current regulation snapshot")
+        raise ValueError(
+            f"Expected exactly one current regulation snapshot; found {len(current)}"
+        )
     return current[0]
+
+
+def current_official_source(registry: dict[str, Any]) -> dict[str, Any]:
+    official = [
+        source
+        for source in registry.get("sources", [])
+        if source.get("role") == "official_regulation"
+        and source.get("temporal_status") == "current"
+    ]
+    if len(official) != 1:
+        raise ValueError(
+            f"Expected exactly one current official regulation source; found {len(official)}"
+        )
+    return official[0]
 
 
 def ready_to_draft(comparison: dict[str, Any], snapshot: dict[str, Any], now: datetime) -> bool:
@@ -177,25 +193,19 @@ def ready_to_draft(comparison: dict[str, Any], snapshot: dict[str, Any], now: da
 
 def source_refresh_status(repo_root: Path, now: datetime) -> dict[str, Any]:
     """A refresh is not due after the window ends: only the successor can replace it."""
-    path, snapshot = _current_snapshot(repo_root)
+    path, snapshot = current_snapshot(repo_root)
     window_end = _utc(snapshot["format"]["active_window"]["end"])
     fetched_at = _utc(snapshot["sources"][0]["fetched_at"])
 
-    registry = yaml.safe_load((repo_root / REGISTRY_PATH).read_text())
-    official = [
-        source
-        for source in registry.get("sources", [])
-        if source.get("role") == "official_regulation"
-        and source.get("temporal_status") == "current"
-    ]
-    if len(official) != 1:
-        raise ValueError("Expected exactly one current official regulation source")
-    max_age = timedelta(days=int(official[0]["freshness"]["max_age_days"]))
+    official = current_official_source(
+        yaml.safe_load((repo_root / REGISTRY_PATH).read_text())
+    )
+    max_age = timedelta(days=int(official["freshness"]["max_age_days"]))
 
     due_at = fetched_at + max_age
     return {
         "snapshot": path.relative_to(repo_root).as_posix(),
-        "source_url": official[0]["canonical_url"],
+        "source_url": official["canonical_url"],
         "fetched_at": _timestamp(fetched_at),
         "due_at": _timestamp(due_at),
         "due": due_at - REFRESH_LEAD <= now <= window_end,
@@ -380,7 +390,7 @@ def refresh_source(repo_root: Path, evidence_dir: Path, now: datetime) -> list[s
 
 def _record_refresh(repo_root: Path, fetched_at: datetime) -> None:
     """Move only the two check dates; the snapshot's name and content stay as reviewed."""
-    path, snapshot = _current_snapshot(repo_root)
+    path, snapshot = current_snapshot(repo_root)
     text = path.read_text()
     timestamp = _timestamp(fetched_at)
     for field, old, new in (
@@ -418,7 +428,7 @@ def build_report(repo_root: Path, now: datetime) -> dict[str, Any]:
         "feed_url": FEED_URL,
         "feed_entries": live,
         **comparison,
-        "draft_ready": ready_to_draft(comparison, _current_snapshot(repo_root)[1], now),
+        "draft_ready": ready_to_draft(comparison, current_snapshot(repo_root)[1], now),
         "refresh": source_refresh_status(repo_root, now),
     }
 

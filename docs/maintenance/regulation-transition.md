@@ -42,7 +42,7 @@ Replace `<old>` and `<new>` with regulation ids such as `m-c` and `m-d`.
 | `docs/skills/shared/references/champions-reg-<old>-legality.md` | Delete it, or keep it with `temporal_status: historical` if a fixture still needs it. |
 | `docs/skills/shared/references/live-source-registry.yaml` | Replace the `official_regulation` entry: id, URL, `regulation_id`, and `active_window`. |
 | `data/official-regulation-feed.json` | Run `python3 tools/regulation_watch.py update-baseline` with a fresh report. |
-| `data/fixtures/*-request-v1.example.json`, `data/fixtures/battle-state-v1.example.json` | Move the current `format` or `format_provenance` block to the new regulation. |
+| `data/fixtures/battle-state-v1.example.json` | Move the `format_provenance` block to the new regulation. |
 | `skills/*/SKILL.md` | Update every link to the old legality note. |
 | `.opencode/skills/*/SKILL.md` | Update every link to the old legality note. The freshness check rejects wrappers that route to a historical note. |
 | `docs/evals/*-live-checklist.md` | Update the regulation name, window, and snapshot and legality paths. |

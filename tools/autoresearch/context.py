@@ -16,7 +16,6 @@ class CaseFile:
     raw_text: str
     request: str
     checks: tuple[str, ...]
-    failure_triggers: tuple[str, ...]
     research_expectation: str
 
 
@@ -55,7 +54,6 @@ def load_case_file(path: Path, *, default_research_expectation: str = "live_requ
     if not request:
         raise ValueError(f"Fixture {path} has an empty Request block.")
     checks = tuple(_extract_bullets_after_label(raw_text, "Checks:"))
-    failure_triggers = tuple(_extract_bullets_after_label(raw_text, "Failure triggers:"))
     research_expectation = _extract_inline_value(raw_text, "Research expectation:")
     if not research_expectation:
         research_expectation = default_research_expectation
@@ -65,7 +63,6 @@ def load_case_file(path: Path, *, default_research_expectation: str = "live_requ
         raw_text=raw_text,
         request=request,
         checks=checks,
-        failure_triggers=failure_triggers,
         research_expectation=research_expectation,
     )
 
@@ -81,11 +78,6 @@ def extract_rubric_fail_triggers(rubric_text: str) -> tuple[str, ...]:
 def _collect_shared_reference_files(config: SkillConfig) -> set[Path]:
     referenced = set(resolve_markdown_links(config.skill_file))
     docs_dir = config.docs_dir
-    for path in list(referenced):
-        if path.is_relative_to(docs_dir):
-            continue
-        if path == config.skill_file:
-            continue
     return {path for path in referenced if path.is_file() and not path.is_relative_to(docs_dir)}
 
 
@@ -122,10 +114,6 @@ def _extract_request(text: str) -> str:
             break
         request_lines.append(line)
 
-    while request_lines and not request_lines[0].strip():
-        request_lines.pop(0)
-    while request_lines and not request_lines[-1].strip():
-        request_lines.pop()
     return "\n".join(request_lines).strip()
 
 
@@ -145,8 +133,6 @@ def _extract_bullets_after_label(text: str, label: str) -> list[str]:
             continue
 
         if not stripped:
-            if bullets:
-                continue
             continue
 
         if bullets:

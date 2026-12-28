@@ -26,7 +26,6 @@ GENERATED_COMMENT = (
 
 VALID_ROLES = {
     "official_regulation",
-    "official_transition",
     "tournament_meta",
     "broader_meta",
     "supporting_sets",
@@ -39,30 +38,6 @@ VALID_SOURCE_KINDS = {
     "editorial",
 }
 VALID_TEMPORAL_STATUSES = {"current", "historical"}
-VALID_CLAIM_TYPES = {
-    "legality",
-    "mechanics",
-    "format_dates",
-    "held_item_rules",
-    "timers",
-    "event_timing",
-    "transition_context",
-    "tournament_usage",
-    "top_teams",
-    "current_snapshot",
-    "ladder_usage",
-    "win_rate",
-    "winning_teams",
-    "core_pairs",
-    "set_tendencies",
-    "common_partners",
-    "move_tendencies",
-    "item_tendencies",
-    "ability_tendencies",
-    "event_context",
-    "tournament_coverage",
-    "editorial_interpretation",
-}
 MINIMUM_STACK_KEYS = ("official", "tournament_meta", "broader_meta")
 MINIMUM_STACK_ROLE_MAP = {
     "official": "official_regulation",
@@ -81,7 +56,7 @@ VALID_EVIDENCE_FIELDS = {
     "freshness_note",
 }
 ROLE_GROUPS = (
-    ("Official Format Sources", ("official_regulation", "official_transition")),
+    ("Official Format Sources", ("official_regulation",)),
     ("Community Meta Sources", ("tournament_meta", "broader_meta")),
     ("Supporting Sources", ("supporting_sets", "editorial_context")),
 )
@@ -206,16 +181,6 @@ def validate_registry(payload: Any) -> dict[str, Any]:
             raise ValueError(f"duplicate priority: {priority}")
         seen_priorities.add(priority)
 
-        allowed_claim_types = _validate_string_list(
-            item.get("allowed_claim_types"),
-            label=f"sources[{index}].allowed_claim_types",
-        )
-        invalid_claim_types = sorted(set(allowed_claim_types) - VALID_CLAIM_TYPES)
-        if invalid_claim_types:
-            raise ValueError(
-                f"invalid claim types for {source_id}: {', '.join(invalid_claim_types)}"
-            )
-
         required_evidence_fields = _validate_string_list(
             item.get("required_evidence_fields"),
             label=f"sources[{index}].required_evidence_fields",
@@ -244,7 +209,6 @@ def validate_registry(payload: Any) -> dict[str, Any]:
                 label=f"sources[{index}].canonical_url",
             ),
             "priority": priority,
-            "allowed_claim_types": allowed_claim_types,
             "required_for_minimum_stack": _require_bool(
                 item.get("required_for_minimum_stack"),
                 label=f"sources[{index}].required_for_minimum_stack",
@@ -395,44 +359,23 @@ def render_markdown(registry: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def build_docs(
-    *,
-    registry_path: Path = DEFAULT_REGISTRY_PATH,
-    output_path: Path = DEFAULT_OUTPUT_PATH,
-) -> str:
-    rendered = render_markdown(load_registry(registry_path))
-    output_path.write_text(rendered)
-    return rendered
-
-
-def check_docs(
-    *,
-    registry_path: Path = DEFAULT_REGISTRY_PATH,
-    output_path: Path = DEFAULT_OUTPUT_PATH,
-) -> bool:
-    rendered = render_markdown(load_registry(registry_path))
-    committed = output_path.read_text()
-    return rendered == committed
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Validate the shared live-source registry and render its markdown companion."
     )
     parser.add_argument("command", choices=("build", "check"), nargs="?", default="build")
-    parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY_PATH)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_PATH)
     args = parser.parse_args()
 
+    rendered = render_markdown(load_registry())
     if args.command == "build":
-        build_docs(registry_path=args.registry, output_path=args.output)
+        DEFAULT_OUTPUT_PATH.write_text(rendered)
         return 0
 
-    if check_docs(registry_path=args.registry, output_path=args.output):
+    if DEFAULT_OUTPUT_PATH.read_text() == rendered:
         return 0
 
     print(
-        f"{args.output} is out of date with {args.registry}. "
+        f"{DEFAULT_OUTPUT_PATH} is out of date with {DEFAULT_REGISTRY_PATH}. "
         "Run `python3 tools/render_source_registry_docs.py build`.",
     )
     return 1

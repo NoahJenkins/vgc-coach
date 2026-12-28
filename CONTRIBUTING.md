@@ -77,6 +77,11 @@ Eval runs are local and manual, and each run uses your own Copilot or OpenAI cre
 Both local runners write `run-status.json`, `result.json`, and `summary.md` into their target artifact directories under `.artifacts/autoresearch/`. The full-suite aggregate report lives under `.artifacts/autoresearch/<date>/full-eval/`.
 For local eval commands, `--session-timeout` is an inactivity timeout. Active tool or assistant progress can continue past that window until the runtime hard cap is reached.
 
+- `--skill auto` picks one core skill by date, in rotation.
+- A case that needs live research reports `inconclusive`, not clean, when the run recorded no live evidence. Each rubric dimension scores from 0 to 2.
+- `tools/eval_skill.py` and `tools/full_eval.py` clear their target report directory before each run. Each case also writes `research-trace.json`, and full-suite runs write one report per skill under `full-eval/skills/<skill>/`.
+- Pass a model that your Copilot account currently offers. Run the same cases before and after a change, review failures by category, and record regressions before you merge. A higher score does not count if invented facts or stale sources increase.
+
 If your change affects runtime support, also verify the matching discovery layer and runtime docs:
 
 - Codex: `.agents/skills/` and `docs/runtime/codex.md`

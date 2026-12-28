@@ -10,83 +10,34 @@
   },
   "skills": [
     {
-      "name": "vgc-meta-research",
-      "codex_metadata": "skills/vgc-meta-research/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-meta-research"
-      ]
+      "name": "vgc-meta-research"
     },
     {
-      "name": "vgc-team-builder",
-      "codex_metadata": "skills/vgc-team-builder/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-team-builder",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-team-builder"
     },
     {
-      "name": "vgc-team-audit",
-      "codex_metadata": "skills/vgc-team-audit/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-team-audit",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-team-audit"
     },
     {
-      "name": "vgc-lead-planner",
-      "codex_metadata": "skills/vgc-lead-planner/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-lead-planner",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-lead-planner"
     },
     {
-      "name": "vgc-battle-review",
-      "codex_metadata": "skills/vgc-battle-review/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-battle-review",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-battle-review"
     },
     {
-      "name": "vgc-format-verifier",
-      "codex_metadata": "skills/vgc-format-verifier/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-format-verifier",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-format-verifier"
     },
     {
-      "name": "vgc-source-verifier",
-      "codex_metadata": "skills/vgc-source-verifier/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-source-verifier",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-source-verifier"
     },
     {
-      "name": "vgc-calcs-assistant",
-      "codex_metadata": "skills/vgc-calcs-assistant/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-calcs-assistant",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-calcs-assistant"
     },
     {
-      "name": "vgc-opponent-scout",
-      "codex_metadata": "skills/vgc-opponent-scout/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-opponent-scout",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-opponent-scout"
     },
     {
-      "name": "vgc-practice-journal",
-      "codex_metadata": "skills/vgc-practice-journal/agents/openai.yaml",
-      "docs": [
-        "docs/skills/vgc-practice-journal",
-        "docs/skills/shared"
-      ]
+      "name": "vgc-practice-journal"
     }
   ],
   "shared_copy": {
@@ -98,7 +49,8 @@
     "directories": [
       "data/fixtures/evals",
       "data/rubrics",
-      "data/schemas"
+      "data/schemas",
+      "docs/skills"
     ],
     "tools": [
       "tools/browser_damage_calc.py",
@@ -120,8 +72,7 @@
       ],
       "brand_color": "#FF6B35",
       "runtime_docs": [
-        "docs/runtime/codex.md",
-        "docs/runtime/codex/skills/README.md"
+        "docs/runtime/codex.md"
       ],
       "default_prompt_skills": [
         "vgc-meta-research",

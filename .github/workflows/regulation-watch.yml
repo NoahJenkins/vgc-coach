@@ -19,9 +19,6 @@ on:
         default: false
         type: boolean
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 permissions:
   contents: read
 
@@ -241,7 +238,7 @@ jobs:
         id: drafter
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
-          DRAFT_MODEL: ${{ vars.REGULATION_DRAFT_MODEL || 'claude-sonnet-5.5' }}
+          DRAFT_MODEL: ${{ vars.REGULATION_DRAFT_MODEL }}
         run: |
           set -euo pipefail
           python3 tools/draft_regulation_update.py \
@@ -280,7 +277,7 @@ jobs:
         if: steps.validate.outcome == 'failure'
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
-          DRAFT_MODEL: ${{ vars.REGULATION_DRAFT_MODEL || 'claude-sonnet-5.5' }}
+          DRAFT_MODEL: ${{ vars.REGULATION_DRAFT_MODEL }}
         run: |
           set -euo pipefail
           python3 tools/draft_regulation_update.py \

@@ -13,12 +13,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_NAME = "vgc-coach-codex"
 SOURCE_PLUGIN = ROOT / "plugins" / PLUGIN_NAME
+MARKETPLACE_PATH = Path(".agents/plugins/marketplace.json")
 
 
 def load_marketplace(path: Path) -> dict:
     """The user's marketplace may list other plugins, so keep everything in it."""
     if not path.exists():
-        return {"name": "vgc-coach", "interface": {"displayName": "VGC Coach"}, "plugins": []}
+        return json.loads((ROOT / MARKETPLACE_PATH).read_text())
     try:
         payload = json.loads(path.read_text())
     except ValueError as exc:
@@ -39,7 +40,7 @@ def install_plugin(home: Path) -> tuple[Path, str]:
             f"Build the plugin first with `python3 tools/build_plugins.py build`: {SOURCE_PLUGIN} is missing."
         )
 
-    marketplace_path = home / ".agents" / "plugins" / "marketplace.json"
+    marketplace_path = home / MARKETPLACE_PATH
     marketplace = load_marketplace(marketplace_path)
 
     destination = home / "plugins" / PLUGIN_NAME
@@ -48,12 +49,7 @@ def install_plugin(home: Path) -> tuple[Path, str]:
         shutil.rmtree(destination)
     shutil.copytree(SOURCE_PLUGIN, destination)
 
-    entry = {
-        "name": PLUGIN_NAME,
-        "source": {"source": "local", "path": f"./plugins/{PLUGIN_NAME}"},
-        "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
-        "category": "Productivity",
-    }
+    [entry] = json.loads((ROOT / MARKETPLACE_PATH).read_text())["plugins"]
     others = [
         plugin
         for plugin in marketplace["plugins"]

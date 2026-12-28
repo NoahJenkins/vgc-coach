@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -68,6 +69,34 @@ def positive_int(raw_value: str) -> int:
     if value < 1:
         raise ValueError
     return value
+
+
+def add_run_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--date", default=None, help="Run date override in YYYY-MM-DD format")
+    parser.add_argument(
+        "--provider",
+        choices=("github-token", "byok-openai"),
+        default="github-token",
+        help="Copilot SDK auth/provider mode",
+    )
+    parser.add_argument("--model", default=None, help="Model override")
+    parser.add_argument(
+        "--case-limit",
+        type=positive_int,
+        default=None,
+        help="Limit evals to the first N cases for smoke testing",
+    )
+    parser.add_argument(
+        "--session-timeout",
+        type=float,
+        default=900.0,
+        help="Per-model-call timeout in seconds",
+    )
+    parser.add_argument(
+        "--report-dir",
+        default=str(DEFAULT_REPORT_ROOT),
+        help="Base report directory",
+    )
 
 
 def parse_run_date(raw_date: str | None) -> date:

@@ -65,7 +65,6 @@ class SessionRecorder:
     read_paths: list[str] = field(default_factory=list)
     write_paths: list[str] = field(default_factory=list)
     shell_commands: list[str] = field(default_factory=list)
-    event_types: list[str] = field(default_factory=list)
 
     async def on_pre_tool_use(
         self, input_data: dict[str, Any], invocation: dict[str, str]
@@ -82,11 +81,7 @@ class SessionRecorder:
 
     def on_event(self, event: Any) -> None:
         event_type = _event_type_name(event)
-        if event_type:
-            self.event_types.append(event_type)
         if event_type not in {
-            "permission.requested",
-            "permission.completed",
             "tool.execution_start",
             "tool.execution_complete",
             "tool.execution_partial_result",
@@ -105,11 +100,7 @@ class SessionRecorder:
             urls: list[str] = []
             for payload in (
                 data.get("arguments"),
-                data.get("toolArgs"),
-                data.get("url"),
-                data.get("urls"),
                 data.get("result"),
-                data.get("toolTelemetry"),
                 data.get("tool_telemetry"),
             ):
                 urls.extend(_extract_urls_from_value(payload))
@@ -123,20 +114,6 @@ class SessionRecorder:
                 and _tool_execution_succeeded(data)
             ):
                 self.source_urls.extend(_extract_urls_from_value(data.get("result")))
-            return
-
-        urls: list[str] = []
-        for payload in (
-            data.get("request"),
-            data.get("result"),
-            data.get("url"),
-            data.get("urls"),
-        ):
-            urls.extend(_extract_urls_from_value(payload))
-        if urls:
-            self.requested_urls.extend(urls)
-            if event_type == "permission.completed":
-                self.approved_urls.extend(urls)
 
 
 @dataclass(frozen=True)
@@ -146,18 +123,6 @@ class CopilotRuntimeDiagnostics:
     assistant_message_received: bool
     last_assistant_text: str | None
     timeout_kind: str | None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "last_event_type": self.last_event_type,
-            "recent_event_counts": [
-                {"event_type": event_type, "count": count}
-                for event_type, count in self.recent_event_counts
-            ],
-            "assistant_message_received": self.assistant_message_received,
-            "last_assistant_text": self.last_assistant_text,
-            "timeout_kind": self.timeout_kind,
-        }
 
 
 @dataclass(frozen=True)
@@ -173,7 +138,6 @@ class CopilotRunResult:
     read_paths: tuple[str, ...]
     write_paths: tuple[str, ...]
     shell_commands: tuple[str, ...]
-    runtime_diagnostics: CopilotRuntimeDiagnostics
 
 
 class CopilotSessionRuntimeError(RuntimeError):
@@ -192,7 +156,6 @@ class SessionProgressTracker:
         self.assistant_message_received = False
         self.completion_event = asyncio.Event()
         self.failure_message: str | None = None
-        self.completion_event_type: str | None = None
         self.recent_event_types: deque[str] = deque(maxlen=recent_limit)
 
     def on_event(self, event: Any) -> None:
@@ -224,7 +187,6 @@ class SessionProgressTracker:
                 return  # The runtime rejected the completion and the session goes on.
 
         if event_type in _SUCCESS_EVENT_TYPES:
-            self.completion_event_type = event_type
             self.completion_event.set()
             return
 
@@ -284,7 +246,6 @@ def get_provider_config(provider_name: str, model: str | None) -> dict[str, Any]
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is required when provider=byok-openai")
-    model = model or os.environ.get("OPENAI_MODEL")
     if not model:
         raise RuntimeError("A model must be provided when provider=byok-openai")
 
@@ -362,7 +323,6 @@ async def run_session(
     attachments: list[dict[str, str]],
     provider_name: str,
     model: str | None,
-    allow_live_research: bool,
     system_message: str,
     timeout: float = 900.0,
     write_roots: tuple[Path, ...] = (),
@@ -401,14 +361,8 @@ async def run_session(
 
         session = await client.create_session(
             on_permission_request=make_permission_handler(
-                allow_live_research=allow_live_research,
                 recorder=recorder,
-                attachment_paths=tuple(
-                    attachment["path"]
-                    for attachment in attachments
-                    if attachment.get("type") in {"file", "directory"}
-                    and attachment.get("path")
-                ),
+                attachment_paths=tuple(attachment["path"] for attachment in attachments),
                 write_roots=write_roots,
             ),
             model=effective_model,
@@ -428,16 +382,9 @@ async def run_session(
             hard_cap_timeout=compute_hard_cap_timeout(timeout),
         )
 
-        final_text = tracker.last_assistant_text or ""
-        if not final_text:
-            events = await session.get_events()
-            final_text = _extract_final_text_from_history(events)
-            if final_text:
-                tracker.last_assistant_text = final_text
-                tracker.assistant_message_received = True
-            if events and not tracker.last_event_type:
-                tracker.last_event_type = _event_type_name(events[-1])
-
+        final_text = tracker.last_assistant_text or _extract_final_text_from_history(
+            await session.get_events()
+        )
         return CopilotRunResult(
             final_text=final_text.strip(),
             tool_names=tuple(recorder.tool_names),
@@ -450,7 +397,6 @@ async def run_session(
             read_paths=tuple(sorted(set(recorder.read_paths))),
             write_paths=tuple(sorted(set(recorder.write_paths))),
             shell_commands=tuple(dict.fromkeys(recorder.shell_commands)),
-            runtime_diagnostics=tracker.build_diagnostics(),
         )
     finally:
         if session is not None:
