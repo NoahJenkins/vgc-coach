@@ -103,7 +103,8 @@ class BattleStateIngestionTests(unittest.TestCase):
             try:
                 exec(cli_code(cli_path), script.__dict__)
             except SystemExit as exc:
-                returncode = exc.code
+                # A process that exits without a status reports success.
+                returncode = 0 if exc.code is None else exc.code
             finally:
                 sys.modules["__main__"] = test_main
                 # Detached so that closing the wrappers keeps the captured bytes.
