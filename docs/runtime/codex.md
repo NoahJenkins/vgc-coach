@@ -29,14 +29,15 @@ Codex is the primary runtime for this repo.
 
 ## Install
 
-Build the generated package, then install it into your local Codex marketplace:
+Build the generated package, list it in your local Codex marketplace, then install it:
 
 ```bash
 python3 tools/build_plugins.py build
 python3 tools/install_codex_plugin.py
+codex plugin add vgc-coach-codex@vgc-coach
 ```
 
-That command copies the generated package into `~/plugins/vgc-coach-codex` and writes `~/.agents/plugins/marketplace.json`.
+`install_codex_plugin.py` copies the generated package into `~/plugins/vgc-coach-codex` and lists it in `~/.agents/plugins/marketplace.json`. It keeps other plugins in that file. If the file already has another marketplace name, use the `codex plugin add` command that the installer prints.
 
 ## Update
 
@@ -46,16 +47,17 @@ Refresh your checkout, rebuild, then reinstall the local package:
 git pull
 python3 tools/build_plugins.py build
 python3 tools/install_codex_plugin.py
+codex plugin add vgc-coach-codex@vgc-coach
 ```
+
+Codex runs its own copy of the plugin, which only the last command updates.
 
 Restart Codex after updating so the refreshed package is reloaded cleanly.
 
 ## Verify
 
-Confirm the generated package and local marketplace entry both exist:
-
 ```bash
-ls ~/.agents/plugins/marketplace.json ~/plugins/vgc-coach-codex/.codex-plugin/plugin.json
+codex plugin list
 ```
 
-If those paths exist, Codex has the packaged plugin and the marketplace entry needed to surface it.
+The list must show `vgc-coach-codex` as `installed, enabled`.

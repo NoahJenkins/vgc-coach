@@ -14,7 +14,6 @@
   "battle": {
     "source_type": "manual_transcription",
     "source_id": "example-weather-game-1",
-    "occurred_at": "2026-08-05T20:30:00Z",
     "best_of": 3,
     "game_number": 1,
     "player_sides": [

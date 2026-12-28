@@ -39,7 +39,7 @@ Return these sections in order:
 - Read [calc-checklist](../../docs/skills/vgc-calcs-assistant/references/calc-checklist.md), [browser-exactness](../../docs/skills/vgc-calcs-assistant/references/browser-exactness.md), and [output-rubric](../../docs/skills/vgc-calcs-assistant/references/output-rubric.md) before finalizing.
 - If the request came from `vgc-team-builder`, also read [team-builder calcs handoff](../../docs/skills/shared/references/team-builder-calcs-handoff.md) before finalizing.
 - Keep every exact claim tied to explicit assumptions.
-- For fully specified damage/survival requests, prefer `python3 tools/browser_damage_calc.py` with a structured JSON payload over ad-hoc browser clicking.
+- For fully specified damage/survival requests, prefer the packaged `../../tools/browser_damage_calc.py` with a structured JSON payload over ad-hoc browser clicking. The path is relative to this skill folder, not to the user's working directory; browser-exactness lists the payload.
 - Use browser-derived exact numbers only when the exact run returned `status=exact`.
 - If the exact run returned `fallback` or `blocked`, say exact external verification did not complete and continue with benchmark framing.
 - Use benchmark bands when the data is incomplete.

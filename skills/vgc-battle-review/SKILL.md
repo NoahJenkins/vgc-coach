@@ -8,7 +8,7 @@ description: Use when reviewing a Pokemon Champions replay for mistakes and bett
 Turn a battle into actionable review instead of hindsight theater.
 
 ## Inputs
-- `battle-state-v1` JSON produced by `tools/ingest_battle_state.py`
+- `battle-state-v1` JSON produced by the packaged `../../tools/ingest_battle_state.py`, a path relative to this skill folder
 - replay summaries
 - logs
 - turn-by-turn notes

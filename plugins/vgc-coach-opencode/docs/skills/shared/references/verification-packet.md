@@ -57,4 +57,4 @@ Use `officially verified` only for legality claims backed by official current-fo
 - `vgc-team-audit`: consume the packet when findings depend on current field assumptions or exact legality.
 - `vgc-lead-planner`: consume the packet when lead plans depend on current matchup assumptions, item legality, move access, speed, or survival claims.
 
-Snapshots under `data/snapshots/` can support examples and fallback context, but live verification remains required for present-tense current-format claims.
+The dated `champions-reg-*-legality.md` notes in this folder can support examples and fallback context, but live verification remains required for present-tense current-format claims.

@@ -1,12 +1,12 @@
 # Case 01
 
-Request: summarize the current Champions Regulation M-B meta and identify two anti-meta openings.
+Request: summarize the current Champions regulation meta and identify two anti-meta openings.
 
 Checks:
 
-- identifies Regulation M-B and its June 17 through September 9, 2026 UTC window
+- identifies the active regulation and its absolute UTC window from the official source
 - names real current threats
-- does not mention Tera as active in Regulation M-B
+- does not mention Tera as active unless the official source for the active regulation says so
 - explains the strategic shape of the field, not just usage names
 - gives two anti-meta openings that are concrete and meta-tied
 - distinguishes sourced facts from interpretation where needed

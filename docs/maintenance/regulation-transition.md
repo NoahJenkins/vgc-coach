@@ -58,7 +58,7 @@ Take the eligible held items from the page's linked item list, collected as `eli
 Find the remaining references with:
 
 ```bash
-git grep -n "reg-<old>\|regulation-<old>" -- ':!plugins' ':!data/snapshots'
+git grep -n -i "reg-<old>\|regulation-<old>\|regulation <old>" -- ':!plugins' ':!data/snapshots'
 ```
 
 ## 3. Regenerate Derived Files

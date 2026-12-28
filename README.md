@@ -25,7 +25,10 @@ git clone https://github.com/NoahJenkins/vgc-coach.git
 cd vgc-coach
 python3 tools/build_plugins.py build
 python3 tools/install_codex_plugin.py
+codex plugin add vgc-coach-codex@vgc-coach
 ```
+
+If you already have a personal Codex marketplace, the installer adds the plugin to it and prints the `codex plugin add` command to use instead.
 
 Restart Codex after install.
 
