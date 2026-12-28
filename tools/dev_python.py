@@ -67,7 +67,7 @@ def environment_python() -> str:
 def main() -> int:
     try:
         python = environment_python()
-    except subprocess.CalledProcessError as exc:
+    except (OSError, subprocess.CalledProcessError) as exc:
         print(f"Could not build the shared Python environment: {exc}", file=sys.stderr)
         return 2
     return subprocess.run([python, *sys.argv[1:]], check=False).returncode

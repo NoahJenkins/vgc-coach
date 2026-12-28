@@ -20,7 +20,10 @@ if git diff --cached --quiet; then
   echo "There are no changes to publish." >&2
   exit 1
 fi
-if git diff --cached | grep -qE '(gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AUTHORIZATION: basic)'; then
+# Check the whole change, from a file so that a failed diff stops the script.
+change="$(mktemp)"
+git diff --cached > "$change"
+if grep -qE '(gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AUTHORIZATION: basic)' "$change"; then
   echo "The change contains credential-like content; not publishing." >&2
   exit 1
 fi
@@ -34,10 +37,15 @@ fi
 # Forced: a retry replaces the branch that an earlier run of the same job left.
 git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
 
-url="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json url --jq '.[0].url // empty')"
+# Reuse only a pull request whose branch is in this repository.
+url="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --limit 100 \
+  --json url,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].url // empty')"
 if [ -n "$url" ]; then
   echo "already_open=true" >> "$GITHUB_OUTPUT"
   gh pr edit "$url" --body-file "$BODY_FILE"
+  if [ "$VALIDATION" != "success" ]; then
+    gh pr ready "$url" --undo
+  fi
 else
   echo "already_open=false" >> "$GITHUB_OUTPUT"
   url="$(gh pr create --repo "$GITHUB_REPOSITORY" --draft --base main --head "$BRANCH" \

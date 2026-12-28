@@ -315,6 +315,19 @@ def collect_evidence(entries: list[dict[str, Any]], out_dir: Path) -> list[Path]
     return written
 
 
+def require_eligibility_lists(entries: list[dict[str, Any]], collected: list[Path]) -> None:
+    """Stop before the draft when an official list could not be read."""
+    names = {path.name for path in collected}
+    missing = [
+        name
+        for entry in entries
+        for name in (f"eligible-pokemon-{entry['id']}.json", f"eligible-held-items-{entry['id']}.json")
+        if name not in names
+    ]
+    if missing:
+        raise ValueError(f"The official pages gave no data for: {', '.join(missing)}")
+
+
 def changed_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
     ids = {item["id"] for item in [*report["new"], *report["changed"]]}
     return [entry for entry in report["feed_entries"] if entry["id"] in ids]
@@ -439,6 +452,13 @@ def render_issue_body(report: dict[str, Any]) -> str:
         lines += [f"### Updated: {item['title']}", ""]
         lines += [f"- `{field}`: `{old}` -> `{new}`" for field, (old, new) in item["changes"].items()]
         lines.append("")
+    if report["new"] and report["changed"] and not report["draft_ready"]:
+        lines += [
+            "The updated entry needs a person now: no draft starts while "
+            "a new regulation waits for its start. Handle the update by hand per "
+            "`docs/maintenance/regulation-transition.md`.",
+            "",
+        ]
     lines += [
         "The feed window is the news display window, not always the regulation window. "
         "Use the dates stated on the official page.",
@@ -514,8 +534,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         report = json.loads(args.report.read_text())
         if args.command == "evidence":
-            for path in collect_evidence(changed_entries(report), args.out):
-                print(path)
+            entries = changed_entries(report)
+            collected = collect_evidence(entries, args.out)
+            require_eligibility_lists(entries, collected)
+            print(*collected, sep="\n")
             return 0
         write_baseline(REPO_ROOT, report["feed_entries"], report["checked_at"][:10])
         return 0

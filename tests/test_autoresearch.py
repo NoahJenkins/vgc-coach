@@ -952,6 +952,27 @@ class AutoresearchTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_task_complete_counts_only_when_the_task_is_done(self):
+        async def run(outcome: str) -> SessionProgressTracker:
+            tracker = SessionProgressTracker(loop=asyncio.get_running_loop())
+            data = SimpleNamespace(
+                success=outcome == "completed",
+                outcome=SimpleNamespace(value=outcome),
+                reason="missing input",
+            )
+            tracker.on_event(SimpleNamespace(type="session.task_complete", data=data))
+            return tracker
+
+        for outcome, finished, failure in (
+            ("completed", True, None),
+            ("continue", False, None),
+            ("blocked", True, "Copilot reported the task as blocked: missing input"),
+        ):
+            with self.subTest(outcome=outcome):
+                tracker = asyncio.run(run(outcome))
+                self.assertEqual(tracker.completion_event.is_set(), finished)
+                self.assertEqual(tracker.failure_message, failure)
+
     def test_wait_for_session_completion_times_out_after_inactivity(self):
         async def run() -> None:
             tracker = SessionProgressTracker(loop=asyncio.get_running_loop())
@@ -1207,6 +1228,32 @@ class AutoresearchTests(unittest.TestCase):
         denied = REPO_ROOT / "plugins" / "vgc-coach-codex" / "README.md"
         self.assertTrue(is_path_allowed_for_write(str(allowed), config, allow_eval_tightening=False))
         self.assertFalse(is_path_allowed_for_write(str(denied), config, allow_eval_tightening=False))
+
+    def test_every_file_in_a_write_request_must_be_in_scope(self):
+        skill = "skills/vgc-team-builder/SKILL.md"
+        notes = "docs/skills/vgc-team-builder/references/notes.md"
+        outside = "tools/validate.py"
+
+        def edit(before, after):
+            return SimpleNamespace(
+                before=before and SimpleNamespace(path=before, content=""),
+                after=after and SimpleNamespace(path=after, content=""),
+            )
+
+        for edits, kind in (
+            (None, "approve-once"),
+            ([edit(skill, skill), edit(None, notes)], "approve-once"),
+            ([edit(skill, outside)], "reject"),
+            ([edit(outside, skill)], "reject"),
+            ([edit(skill, skill), edit(outside, None)], "reject"),
+        ):
+            with self.subTest(edits=edits):
+                result, recorder = invoke_permission_handler(
+                    permission_request("write", file_name=skill, file_edits=edits),
+                    allow_writes=True,
+                )
+                self.assertEqual(result.kind, kind)
+                self.assertEqual(bool(recorder.write_paths), kind == "approve-once")
 
     def test_daily_sentinel_write_scope_is_skill_only_by_default(self):
         config = get_skill_config("vgc-team-builder")

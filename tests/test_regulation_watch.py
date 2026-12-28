@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import argparse
+import asyncio
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
@@ -309,6 +314,27 @@ class RefreshSourceTests(unittest.TestCase):
         self.assertEqual(len(self.refresh()), 2)
         self.assertEqual(self.snapshot.read_text(), self.before)
 
+    def test_evidence_command_requires_both_official_lists(self):
+        report = self.root / "report.json"
+        entry = feed_item("900", "Regulation Set M-D")
+        report.write_text(json.dumps({"new": [entry], "changed": [], "feed_entries": [entry]}))
+        pokemon = 'const pokemons = [["0003-000",1,"Venusaur"]];'
+
+        for page, expected in ((pokemon, 0), ("<p>Maintenance</p>", 2)):
+            pages = {
+                self.page_url: f'<a href="{self.LIST_URL}">Items</a><a href="{self.LIST_URL}?p">P</a>',
+                f"{self.LIST_URL}?p": page,
+            }
+            with (
+                self.subTest(page=page),
+                mock.patch.dict(self.pages, pages),
+                mock.patch.object(self.module, "fetch", self.fetch),
+                mock.patch("sys.stdout"),
+                mock.patch("sys.stderr"),
+            ):
+                arguments = ["evidence", "--report", str(report), "--out", str(self.out / str(expected))]
+                self.assertEqual(self.module.main(arguments), expected)
+
     def test_the_current_source_has_checked_in_evidence(self):
         _path, snapshot = self.module._current_snapshot(REPO_ROOT)
         entry_id = snapshot["sources"][0]["url"].rsplit("/", 1)[1].removesuffix(".html")
@@ -330,6 +356,18 @@ class DraftTimingTests(unittest.TestCase):
         self.assertTrue(ready(new, snapshot, started))
         self.assertTrue(ready(changed, snapshot, announced))
         self.assertFalse(ready({"new": [], "changed": []}, snapshot, started))
+
+    def test_issue_asks_for_a_person_when_the_current_rules_change_before_a_successor(self):
+        render = load_module("regulation_watch").render_issue_body
+        new = {**feed_item("900", "Regulation Set M-E"), "stAt": 10, "endAt": 20}
+        changed = {"id": "878", "title": "Regulation Set M-D", "changes": {"pubAt": [1, 2]}}
+        report = {"feed_url": "f", "checked_at": "t", "signature": "s", "draft_ready": False}
+
+        both = render({**report, "new": [new], "changed": [changed]})
+        only_new = render({**report, "new": [new], "changed": []})
+
+        self.assertIn("needs a person now", both)
+        self.assertNotIn("needs a person now", only_new)
 
 
 class DrafterScopeTests(unittest.TestCase):
@@ -377,6 +415,156 @@ class DrafterScopeTests(unittest.TestCase):
         self.assertIn("New entry 900: Regulation Set M-D", prompt)
         self.assertIn("Updated entry 816: Regulation Set M-C (changed: endAt)", prompt)
         self.assertIn("official-page-900.md", prompt)
+
+
+    def run_draft(self, *, edits: bool, repair: bool = False) -> int:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for command in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t"]):
+                subprocess.run(["git", *command], cwd=root, check=True)
+            snapshot = root / "data/snapshots/current.json"
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_text("{}")
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "x"], cwd=root, check=True)
+            outside = tempfile.TemporaryDirectory()
+            self.addCleanup(outside.cleanup)
+            out = Path(outside.name)
+            (out / "evidence").mkdir()
+            (out / "evidence/page.md").write_text("page")
+            (out / "report.json").write_text(json.dumps({"signature": "s", "new": [], "changed": []}))
+            (out / "validate.log").write_text("failed")
+
+            async def session(**_options):
+                if edits:
+                    snapshot.write_text('{"changed": true}')
+                # The session asked to write in both cases; only the tree shows an edit.
+                return SimpleNamespace(final_text="done", write_paths=("data/snapshots/current.json",))
+
+            args = argparse.Namespace(
+                report=out / "report.json",
+                evidence_dir=out / "evidence",
+                summary=out / "summary.md",
+                validation_log=out / "validate.log" if repair else None,
+                provider="github-token",
+                model="m",
+                session_timeout=1.0,
+            )
+            roots = (root / "data/snapshots",)
+            with (
+                mock.patch.object(self.module, "REPO_ROOT", root),
+                mock.patch("autoresearch.policy.REPO_ROOT", root),
+                mock.patch.object(self.module, "allowed_write_roots", return_value=roots),
+                mock.patch.object(self.module, "run_session", session),
+                mock.patch("sys.stderr"),
+            ):
+                return asyncio.run(self.module.draft(args))
+
+    def test_first_pass_without_an_edit_fails_so_a_person_reviews_the_change(self):
+        self.assertEqual(self.run_draft(edits=True), 0)
+        self.assertEqual(self.run_draft(edits=False), 1)
+        self.assertEqual(self.run_draft(edits=False, repair=True), 0)
+
+
+GH_STUB = """#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+if [ "$1 $2" = "pr list" ]; then
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--jq" ]; then filter="$2"; fi
+    shift
+  done
+  printf '%s' "$OPEN_PRS" | jq -r "$filter"
+elif [ "$1 $2" = "pr create" ]; then
+  echo "https://github.com/o/r/pull/50"
+fi
+"""
+
+
+class PublishScriptTests(unittest.TestCase):
+    """Run the real script with a local remote and a stub `gh`."""
+
+    def publish(self, files: dict[str, str], *, open_prs=(), validation="success"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        repo, remote, log = base / "repo", base / "remote.git", base / "gh.log"
+        (base / "bin").mkdir()
+        (base / "bin/gh").write_text(GH_STUB)
+        (base / "bin/gh").chmod(0o755)
+        (base / "body.md").write_text("body")
+        log.touch()
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        identity = ["-c", "user.name=t", "-c", "user.email=t"]
+        subprocess.run(
+            ["git", *identity, "commit", "-q", "--allow-empty", "-m", "x"], cwd=repo, check=True
+        )
+        for name, text in files.items():
+            (repo / name).write_text(text)
+        result = subprocess.run(
+            ["bash", str(REPO_ROOT / "tools/open_automation_pr.sh")],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PATH": f"{base / 'bin'}:{os.environ['PATH']}",
+                "GH_LOG": str(log),
+                "OPEN_PRS": json.dumps(list(open_prs)),
+                "GH_TOKEN": "t",
+                "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_OUTPUT": str(base / "output"),
+                "BRANCH": "automation/x",
+                "TITLE": "title",
+                "BODY_FILE": str(base / "body.md"),
+                "VALIDATION": validation,
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": f"url.{remote}.insteadOf",
+                "GIT_CONFIG_VALUE_0": "https://x-access-token:t@github.com/o/r.git",
+            },
+        )
+        pushed = subprocess.run(
+            ["git", "branch", "--list"], cwd=remote, capture_output=True, text=True, check=True
+        ).stdout
+        return result, pushed, log.read_text()
+
+    def test_credential_check_reads_the_whole_change(self):
+        token = "ghp_" + "FAKE" * 9
+        large = "filler line\n" * 30_000
+        for files in ({"a.txt": token}, {"a.txt": token, "b.txt": large}, {"a.txt": large + token}):
+            with self.subTest(size=sum(map(len, files.values()))):
+                result, pushed, calls = self.publish(files)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("credential-like", result.stderr)
+                self.assertEqual((pushed, calls), ("", ""))
+
+        result, pushed, _calls = self.publish({"b.txt": large})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("automation/x", pushed)
+
+    def test_only_a_pull_request_from_this_repository_is_reused(self):
+        other = {"url": "https://github.com/o/r/pull/7", "isCrossRepository": True}
+        own = {"url": "https://github.com/o/r/pull/8", "isCrossRepository": False}
+
+        _result, _pushed, calls = self.publish({"a.txt": "a"}, open_prs=[other])
+        self.assertNotIn("pull/7", calls)
+        self.assertIn("pr create", calls)
+        self.assertIn("pr merge https://github.com/o/r/pull/50 --auto", calls)
+
+        _result, _pushed, calls = self.publish({"a.txt": "a"}, open_prs=[other, own])
+        self.assertNotIn("pull/7", calls)
+        self.assertNotIn("pr create", calls)
+        self.assertIn("pr merge https://github.com/o/r/pull/8 --auto", calls)
+
+    def test_failed_validation_returns_an_open_pull_request_to_draft(self):
+        own = {"url": "https://github.com/o/r/pull/8", "isCrossRepository": False}
+
+        _result, _pushed, calls = self.publish(
+            {"a.txt": "a"}, open_prs=[own], validation="failure"
+        )
+
+        self.assertIn("pr ready https://github.com/o/r/pull/8 --undo", calls)
+        self.assertNotIn("pr merge", calls)
 
 
 class RegulationWatchWorkflowTests(unittest.TestCase):
@@ -454,6 +642,91 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
             },
         )
 
+    def test_a_draft_that_cannot_be_regenerated_reaches_the_repair_pass(self):
+        steps = {step["name"]: step for step in self.workflow["jobs"]["draft"]["steps"]}
+        builds = "python3 tools/build_plugins.py build"
+
+        self.assertIn(builds, steps["Validate the draft"]["run"])
+        self.assertNotIn(builds, steps["Record the reviewed feed and evidence"]["run"])
+
+    def run_step(self, job: str, name: str, stubs: dict[str, str], cwd: Path, **env: str):
+        step = next(s for s in self.workflow["jobs"][job]["steps"] if s.get("name") == name)
+        (cwd / "bin").mkdir()
+        for command, body in stubs.items():
+            (cwd / "bin" / command).write_text(f"#!/usr/bin/env bash\n{body}\n")
+            (cwd / "bin" / command).chmod(0o755)
+        output = cwd / "output"
+        output.touch()
+        result = subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": f"{cwd / 'bin'}:{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_OUTPUT": str(output),
+                **env,
+            },
+        )
+        return result, output.read_text()
+
+    def test_draft_branch_lookup_separates_absent_from_failed(self):
+        for status, returncode, output in (
+            (0, 0, "exists=true\n"),
+            (2, 0, "exists=false\n"),
+            (128, 1, ""),
+        ):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                result, written = self.run_step(
+                    "watch",
+                    "Check for an existing draft branch",
+                    {"git": f"exit {status}"},
+                    Path(tmp),
+                    SIGNATURE="abc",
+                )
+                self.assertEqual((result.returncode, written), (returncode, output))
+
+    def test_refresh_issue_stays_open_until_the_source_is_refreshed(self):
+        stub = """if [ "$2" = list ]; then echo "7 Regulation watch: official source refresh due $LISTED"
+else echo "$*" >&2; fi"""
+        for listed, closed in (("2027-01-22", False), ("2026-12-01", True)):
+            with self.subTest(listed=listed), tempfile.TemporaryDirectory() as tmp:
+                result, _output = self.run_step(
+                    "watch",
+                    "Close regulation issues that no longer apply",
+                    {"gh": stub},
+                    Path(tmp),
+                    SIGNATURE="",
+                    DUE_AT="2027-01-22",
+                    WINDOW_DUE="false",
+                    ENDS_AT="2027-03-03",
+                    LISTED=listed,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("issue close 7" in result.stderr, closed)
+
+    def test_new_evidence_replaces_every_file_of_the_same_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            collected = root / ".artifacts/regulation-watch/evidence"
+            committed = root / "data/official-evidence"
+            collected.mkdir(parents=True)
+            committed.mkdir(parents=True)
+            (collected / "official-page-878.md").write_text("new")
+            for name in ("official-page-878.md", "eligible-pokemon-878.json", "official-page-8.md"):
+                (committed / name).write_text("old")
+
+            result, _output = self.run_step(
+                "draft", "Record the reviewed feed and evidence", {"python3": "exit 0"}, root
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                {path.name: path.read_text() for path in committed.iterdir()},
+                {"official-page-878.md": "new", "official-page-8.md": "old"},
+            )
+
     def test_failed_drafter_is_recorded_and_not_retried_every_run(self):
         draft = self.workflow["jobs"]["draft"]
         failure_step = next(
@@ -517,8 +790,6 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
         self.assertIn('--subject "$TITLE (#${url##*/})"', valid)
         self.assertIn("--body", valid)
         self.assertNotIn("--admin", script)
-        self.assertIn("github_pat_", script)
-        self.assertLess(script.index("git diff --cached | grep"), script.index("git push"))
 
     def test_refresh_publishes_only_an_unchanged_source_and_reports_the_rest(self):
         refresh = self.workflow["jobs"]["refresh"]

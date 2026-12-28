@@ -81,11 +81,14 @@ jobs:
           SIGNATURE: ${{ steps.check.outputs.signature }}
         run: |
           set -euo pipefail
-          if git ls-remote --exit-code --heads "https://github.com/$GITHUB_REPOSITORY.git" "automation/regulation-watch/$SIGNATURE" >/dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
+          status=0
+          git ls-remote --exit-code --heads "https://github.com/$GITHUB_REPOSITORY.git" "automation/regulation-watch/$SIGNATURE" >/dev/null || status=$?
+          # 2 means that no branch matched. Any other failure says nothing about it.
+          case "$status" in
+            0) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            2) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Could not look up the draft branch (git exit $status)." >&2; exit 1 ;;
+          esac
 
       - name: Open or reuse the change issue
         id: issue
@@ -151,7 +154,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNATURE: ${{ steps.check.outputs.signature }}
-          REFRESH_DUE: ${{ steps.check.outputs.refresh_due }}
           DUE_AT: ${{ steps.check.outputs.refresh_due_at }}
           WINDOW_DUE: ${{ steps.window.outputs.window_due }}
           ENDS_AT: ${{ steps.window.outputs.window_ends_at }}
@@ -159,7 +161,8 @@ jobs:
           set -euo pipefail
           active=()
           if [ -n "$SIGNATURE" ]; then active+=("[$SIGNATURE]"); fi
-          if [ "$REFRESH_DUE" = "true" ]; then active+=("refresh due $DUE_AT"); fi
+          # A recorded refresh moves this date, so a solved issue still closes.
+          if [ -n "$DUE_AT" ]; then active+=("refresh due $DUE_AT"); fi
           if [ "$WINDOW_DUE" = "true" ]; then active+=("window ends $ENDS_AT"); fi
           issues="$(gh issue list --repo "$GITHUB_REPOSITORY" --label regulation-watch --state open --limit 100 \
             --json number,title --jq '.[] | select(.title | startswith("Regulation watch: ")) | "\(.number) \(.title)"')"
@@ -247,23 +250,30 @@ jobs:
             --summary .artifacts/regulation-watch/draft-summary.md \
             --model "$DRAFT_MODEL"
 
-      - name: Record the reviewed feed and regenerate derived files
+      - name: Record the reviewed feed and evidence
         run: |
           set -euo pipefail
           python3 tools/regulation_watch.py update-baseline --report .artifacts/regulation-watch/report.json
           # Committed so the reviewer can check every fact against its source.
           mkdir -p data/official-evidence
+          for page in .artifacts/regulation-watch/evidence/official-page-*.md; do
+            id="${page##*-}"
+            rm -f data/official-evidence/*-"${id%.md}".*
+          done
           cp .artifacts/regulation-watch/evidence/* data/official-evidence/
-          python3 tools/render_source_registry_docs.py build
-          python3 tools/build_plugins.py build
-          python3 tools/generate_site_trust_data.py build
 
       - name: Validate the draft
         id: validate
         continue-on-error: true
         run: |
           set -euo pipefail
-          python3 tools/validate.py --scope core 2>&1 | tee .artifacts/regulation-watch/validate.log
+          # The generators reject some draft mistakes, so their output goes to the repair pass too.
+          {
+            python3 tools/render_source_registry_docs.py build
+            python3 tools/build_plugins.py build
+            python3 tools/generate_site_trust_data.py build
+            python3 tools/validate.py --scope core
+          } 2>&1 | tee .artifacts/regulation-watch/validate.log
 
       # One repair pass at most, so a failing draft costs one extra session.
       - name: Repair a failing draft with Copilot

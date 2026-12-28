@@ -82,6 +82,22 @@ class BuildPluginsTests(unittest.TestCase):
         self.assertTrue((plugin_root / "data" / "fixtures" / "battle-state-v1.example.json").exists())
         self.assertTrue((plugin_root / "skills" / "vgc-team-builder" / "agents" / "openai.yaml").exists())
 
+    def test_drift_check_reports_a_replaced_file_and_an_extra_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expected, actual = pathlib.Path(tmp, "expected"), pathlib.Path(tmp, "actual")
+            expected.mkdir()
+            (expected / "SKILL.md").write_text("skill")
+            (actual / "SKILL.md").mkdir(parents=True)
+            (actual / "tags").mkdir()
+
+            self.assertEqual(
+                sorted(self.module.compare_directories(expected, actual)),
+                [
+                    f"Not the same kind of file: {actual / 'SKILL.md'}",
+                    f"Unexpected in repo: {actual / 'tags'}",
+                ],
+            )
+
     def test_validation_rejects_workspace_only_references(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

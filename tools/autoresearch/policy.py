@@ -436,6 +436,9 @@ def _paths_from_request(request: Any) -> list[str]:
         paths.append(request.path)
     if getattr(request, "file_name", None):
         paths.append(request.file_name)
+    # A write can cover several files; different before and after paths are a move.
+    for edit in getattr(request, "file_edits", None) or []:
+        paths.extend(side.path for side in (edit.before, edit.after) if side is not None)
     return [path for path in paths if path]
 
 
