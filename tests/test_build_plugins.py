@@ -20,6 +20,15 @@ def load_module():
 
 
 class BuildPluginsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # One full build for the tests that only read it. A build writes several
+        # hundred files. Tests that change the output make their own.
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.built_root = pathlib.Path(tmp.name)
+        load_module().build_all(cls.built_root)
+
     def setUp(self):
         self.module = load_module()
 
@@ -46,16 +55,14 @@ class BuildPluginsTests(unittest.TestCase):
         }
 
     def test_build_creates_expected_runtime_manifests(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            self.module.build_all(root)
+        root = self.built_root
 
-            self.assertTrue((root / "plugins" / "vgc-coach-codex" / ".codex-plugin" / "plugin.json").exists())
-            self.assertTrue((root / "plugins" / "vgc-coach-claude" / ".claude-plugin" / "plugin.json").exists())
-            self.assertTrue((root / "plugins" / "vgc-coach-opencode" / "package.json").exists())
-            self.assertTrue((root / ".agents" / "plugins" / "marketplace.json").exists())
-            self.assertTrue((root / ".claude-plugin" / "marketplace.json").exists())
-            self.assertTrue((root / "package.json").exists())
+        self.assertTrue((root / "plugins" / "vgc-coach-codex" / ".codex-plugin" / "plugin.json").exists())
+        self.assertTrue((root / "plugins" / "vgc-coach-claude" / ".claude-plugin" / "plugin.json").exists())
+        self.assertTrue((root / "plugins" / "vgc-coach-opencode" / "package.json").exists())
+        self.assertTrue((root / ".agents" / "plugins" / "marketplace.json").exists())
+        self.assertTrue((root / ".claude-plugin" / "marketplace.json").exists())
+        self.assertTrue((root / "package.json").exists())
 
     def test_build_aligns_site_package_version_without_changing_site_metadata(self):
         repo_root = pathlib.Path(__file__).resolve().parents[1]
@@ -63,13 +70,9 @@ class BuildPluginsTests(unittest.TestCase):
             (repo_root / "site" / "package.json").read_text()
         )
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            self.module.build_all(root)
-
-            generated_site_package = json.loads(
-                (root / "site" / "package.json").read_text()
-            )
+        generated_site_package = json.loads(
+            (self.built_root / "site" / "package.json").read_text()
+        )
 
         self.assertEqual(generated_site_package["version"], self.module.load_version())
         self.assertEqual(
@@ -78,19 +81,17 @@ class BuildPluginsTests(unittest.TestCase):
         )
 
     def test_build_copies_docs_and_tools_into_plugin(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            self.module.build_all(root)
+        root = self.built_root
 
-            plugin_root = root / "plugins" / "vgc-coach-opencode"
-            self.assertTrue((plugin_root / "docs" / "skills" / "vgc-team-builder" / "references" / "build-principles.md").exists())
-            self.assertTrue((plugin_root / "docs" / "skills" / "shared" / "references" / "live-source-registry.yaml").exists())
-            self.assertTrue((plugin_root / "docs" / "skills" / "shared" / "references" / "live-source-map.md").exists())
-            self.assertTrue((plugin_root / "tools" / "browser_damage_calc.py").exists())
-            self.assertTrue((plugin_root / "tools" / "ingest_battle_state.py").exists())
-            self.assertTrue((plugin_root / "data" / "schemas" / "battle-state-v1.schema.json").exists())
-            self.assertTrue((plugin_root / "data" / "fixtures" / "battle-state-v1.example.json").exists())
-            self.assertTrue((plugin_root / "skills" / "vgc-team-builder" / "agents" / "openai.yaml").exists())
+        plugin_root = root / "plugins" / "vgc-coach-opencode"
+        self.assertTrue((plugin_root / "docs" / "skills" / "vgc-team-builder" / "references" / "build-principles.md").exists())
+        self.assertTrue((plugin_root / "docs" / "skills" / "shared" / "references" / "live-source-registry.yaml").exists())
+        self.assertTrue((plugin_root / "docs" / "skills" / "shared" / "references" / "live-source-map.md").exists())
+        self.assertTrue((plugin_root / "tools" / "browser_damage_calc.py").exists())
+        self.assertTrue((plugin_root / "tools" / "ingest_battle_state.py").exists())
+        self.assertTrue((plugin_root / "data" / "schemas" / "battle-state-v1.schema.json").exists())
+        self.assertTrue((plugin_root / "data" / "fixtures" / "battle-state-v1.example.json").exists())
+        self.assertTrue((plugin_root / "skills" / "vgc-team-builder" / "agents" / "openai.yaml").exists())
 
     def test_validation_rejects_workspace_only_references(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,8 +108,7 @@ class BuildPluginsTests(unittest.TestCase):
 
     def test_codex_installer_copies_plugin_and_marketplace(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            self.module.build_all(root)
+            home = pathlib.Path(tmp)
 
             installer_path = pathlib.Path(__file__).resolve().parents[1] / "tools" / "install_codex_plugin.py"
             spec = importlib.util.spec_from_file_location("install_codex_plugin", installer_path)
@@ -117,14 +117,14 @@ class BuildPluginsTests(unittest.TestCase):
             spec.loader.exec_module(installer)
 
             original_source = installer.SOURCE_PLUGIN
-            installer.SOURCE_PLUGIN = root / "plugins" / "vgc-coach-codex"
+            installer.SOURCE_PLUGIN = self.built_root / "plugins" / "vgc-coach-codex"
             try:
-                destination = installer.install_plugin(root / "home")
+                destination = installer.install_plugin(home)
             finally:
                 installer.SOURCE_PLUGIN = original_source
 
             self.assertTrue((destination / ".codex-plugin" / "plugin.json").exists())
-            marketplace = root / "home" / ".agents" / "plugins" / "marketplace.json"
+            marketplace = home / ".agents" / "plugins" / "marketplace.json"
             self.assertTrue(marketplace.exists())
             self.assertIn("./plugins/vgc-coach-codex", marketplace.read_text())
 
@@ -303,16 +303,14 @@ class BuildPluginsTests(unittest.TestCase):
             self.assertFalse((disposable_root / "build").exists())
 
     def test_disposable_build_remains_byte_identical_to_checked_in_plugins(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            self.module.build_all(root)
+        root = self.built_root
 
-            differences = self.module.compare_directories(
-                root / "plugins",
-                pathlib.Path(__file__).resolve().parents[1] / "plugins",
-            )
+        differences = self.module.compare_directories(
+            root / "plugins",
+            pathlib.Path(__file__).resolve().parents[1] / "plugins",
+        )
 
-            self.assertEqual(differences, [])
+        self.assertEqual(differences, [])
 
 
 if __name__ == "__main__":
