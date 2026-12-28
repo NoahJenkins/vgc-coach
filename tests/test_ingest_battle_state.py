@@ -52,12 +52,14 @@ def minimal_document() -> dict:
 
 class BattleStateIngestionTests(unittest.TestCase):
     maxDiff = None
-    fork_servers: dict[Path, subprocess.Popen[bytes]] = {}
+    fork_servers: dict[Path, tuple] = {}
 
     @classmethod
     def tearDownClass(cls):
         while cls.fork_servers:
-            _, server = cls.fork_servers.popitem()
+            _, (server, requests, replies) = cls.fork_servers.popitem()
+            requests.close()
+            replies.close()
             server.communicate()
 
     def run_cli(
@@ -76,8 +78,29 @@ class BattleStateIngestionTests(unittest.TestCase):
             check=False,
         )
 
+    def start_fork_server(self, cli_path: Path) -> tuple:
+        request_reader, request_writer = os.pipe()
+        reply_reader, reply_writer = os.pipe()
+        server = subprocess.Popen(
+            [
+                sys.executable,
+                str(FORK_SERVER_PATH),
+                str(cli_path),
+                str(request_reader),
+                str(reply_writer),
+            ],
+            cwd=REPO_ROOT,
+            # Pipes, so that Python sets up the standard streams as in run_cli.
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            pass_fds=(request_reader, reply_writer),
+        )
+        os.close(request_reader)
+        os.close(reply_writer)
+        return server, open(request_writer, "wb"), open(reply_reader, "rb")
+
     def run_forked(
-        self, input_path: Path, *, cli_path: Path
+        self, *arguments: str, cli_path: Path
     ) -> subprocess.CompletedProcess[bytes]:
         """Run the CLI in its own process, forked from a warm interpreter.
 
@@ -85,25 +108,18 @@ class BattleStateIngestionTests(unittest.TestCase):
         was most of the CPU time of the whole test suite.
         """
         if not hasattr(os, "fork"):
-            return self.run_cli(str(input_path), cli_path=cli_path)
-        server = self.fork_servers.get(cli_path)
-        if server is None:
-            server = self.fork_servers[cli_path] = subprocess.Popen(
-                [sys.executable, str(FORK_SERVER_PATH), str(cli_path)],
-                cwd=REPO_ROOT,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-            )
-        stdout_path = input_path.with_name("stdout")
-        stderr_path = input_path.with_name("stderr")
-        arguments = [str(input_path)]
-        request = json.dumps([arguments, str(stdout_path), str(stderr_path)])
-        server.stdin.write(request.encode() + b"\n")
-        server.stdin.flush()
-        # An empty reply means that the server died; int() then fails the test.
-        returncode = int(server.stdout.readline())
+            return self.run_cli(*arguments, cli_path=cli_path)
+        if cli_path not in self.fork_servers:
+            self.fork_servers[cli_path] = self.start_fork_server(cli_path)
+        server, requests, replies = self.fork_servers[cli_path]
+        requests.write(json.dumps(arguments).encode() + b"\n")
+        requests.flush()
+        reply = replies.readline()
+        if not reply:
+            self.fail(f"The fork server stopped: {server.communicate()[1].decode()}")
+        returncode, stdout, stderr = json.loads(reply)
         return subprocess.CompletedProcess(
-            arguments, returncode, stdout_path.read_bytes(), stderr_path.read_bytes()
+            arguments, returncode, stdout.encode("latin-1"), stderr.encode("latin-1")
         )
 
     def run_document(
@@ -114,7 +130,7 @@ class BattleStateIngestionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             input_path = Path(tmp) / "battle.json"
             input_path.write_text(json.dumps(document))
-            return self.run_forked(input_path, cli_path=cli_path)
+            return self.run_forked(str(input_path), cli_path=cli_path)
 
     def test_forked_runs_match_a_new_process_for_every_cli(self):
         invalid = minimal_document()
@@ -127,14 +143,14 @@ class BattleStateIngestionTests(unittest.TestCase):
                     input_path.write_text(json.dumps(document))
 
                     process = self.run_cli(str(input_path), cli_path=cli_path)
-                    forked = self.run_forked(input_path, cli_path=cli_path)
+                    forked = self.run_forked(str(input_path), cli_path=cli_path)
 
                     self.assertEqual(process.returncode, returncode)
                     self.assertEqual(process.returncode, forked.returncode)
                     self.assertEqual(process.stdout, forked.stdout)
                     self.assertEqual(process.stderr, forked.stderr)
 
-    def test_forked_runs_report_exits_and_output_like_a_new_process(self):
+    def test_forked_runs_behave_like_a_new_process(self):
         bodies = (
             "sys.exit()",
             "sys.exit(512)",
@@ -142,20 +158,33 @@ class BattleStateIngestionTests(unittest.TestCase):
             "sys.exit('message')",
             "raise ValueError('message')",
             "os.write(1, b'raw'); print('buffered')",
+            "os.fsync(1)",
             "os.kill(os.getpid(), 9)",
+            "print('x' * 300_000); print('y' * 300_000, file=sys.stderr)",
             "sys.set_int_max_str_digits(0)",
             "int('9' * 5000)",
+            # Files beside the script win over the standard library, also for
+            # modules that the fork server uses itself.
+            "print(ipaddress.__file__, json.__file__)",
+            "print(sys.argv, sys.path, sorted(sys.modules), os.getcwd())",
+            "print([fd for fd in range(100) if os.path.exists(f'/dev/fd/{fd}')])",
+            "print([oct(os.fstat(fd).st_mode) for fd in range(3)])",
+            "print(sys.stdin, sys.stdout, sys.stderr, sys.stdout.line_buffering)",
         )
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "script.py"
-            script.write_text("import os, sys\nexec(open(sys.argv[1]).read())\n")
+            script.write_text(
+                "import ipaddress, json, os, sys\nexec(open(sys.argv[1]).read())\n"
+            )
+            (Path(tmp) / "ipaddress.py").write_text("")
+            (Path(tmp) / "json.py").write_text("")
             body_path = Path(tmp) / "body.py"
             for body in bodies:
                 with self.subTest(body=body):
                     body_path.write_text(body)
 
                     process = self.run_cli(str(body_path), cli_path=script)
-                    forked = self.run_forked(body_path, cli_path=script)
+                    forked = self.run_forked(str(body_path), cli_path=script)
 
                     self.assertEqual(process.returncode, forked.returncode)
                     self.assertEqual(process.stdout, forked.stdout)
