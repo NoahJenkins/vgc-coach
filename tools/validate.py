@@ -4,17 +4,18 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import shlex
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from importlib import metadata
 from pathlib import Path
 from typing import Iterable
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+REQUIREMENTS = REPO_ROOT / "tools" / "requirements-autoresearch.txt"
 
 
 @dataclass(frozen=True)
@@ -142,10 +143,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def select_python(scope: str) -> str:
-    """Use this interpreter if it has the packages, else the shared environment."""
-    required = ("yaml",) if scope == "site" else ("yaml", "copilot")
-    if all(importlib.util.find_spec(name) for name in required):
-        return sys.executable
+    """Use this interpreter if it has the pinned packages, else the shared environment."""
+    pins = dict(line.split("==") for line in REQUIREMENTS.read_text().split())
+    if scope == "site":
+        pins = {"PyYAML": pins["PyYAML"]}
+    try:
+        if all(metadata.version(name) == pin for name, pin in pins.items()):
+            return sys.executable
+    except metadata.PackageNotFoundError:
+        pass
     import dev_python  # Beside this script, so only importable when it is run.
 
     return dev_python.environment_python()
