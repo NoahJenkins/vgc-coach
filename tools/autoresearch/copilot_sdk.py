@@ -216,6 +216,17 @@ class SessionProgressTracker:
             if text:
                 self.last_assistant_text = text
 
+        if event_type == "session.task_complete":
+            data = getattr(event, "data", None)
+            outcome = getattr(getattr(data, "outcome", None), "value", None)
+            if outcome == "blocked":
+                reason = getattr(data, "reason", None) or "no reason given"
+                self.failure_message = f"Copilot reported the task as blocked: {reason}"
+                self.completion_event.set()
+                return
+            if getattr(data, "success", None) is False:
+                return  # The runtime rejected the completion and the session goes on.
+
         if event_type in _SUCCESS_EVENT_TYPES:
             self.completion_event_type = event_type
             self.completion_event.set()

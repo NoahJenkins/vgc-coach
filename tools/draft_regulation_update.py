@@ -171,8 +171,10 @@ async def draft(args: argparse.Namespace) -> int:
     if escaped:
         print(f"Drafter changed files outside its scope: {escaped}", file=sys.stderr)
         return 1
-    if not result.write_paths:
-        print("Drafter made no file changes.", file=sys.stderr)
+    if validation_log is None and not changed_paths(REPO_ROOT):
+        # Continuing would record the official change as reviewed.
+        print("Drafter made no file changes; a person must review this change.", file=sys.stderr)
+        return 1
     return 0
 
 

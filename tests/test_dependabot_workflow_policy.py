@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -253,6 +255,38 @@ class DependabotWorkflowPolicyTests(unittest.TestCase):
             scope_run.index("pulls/$PR_NUMBER/commits"),
             scope_run.index("pulls/$PR_NUMBER/files"),
         )
+
+    def test_scope_check_fails_when_github_cannot_be_read(self):
+        workflow = load_yaml(".github/workflows/dependabot-auto-merge.yml")
+        steps = workflow["jobs"]["enable-auto-merge"]["steps"]
+        scope_run = next(
+            step for step in steps if step["name"].startswith("Check changed files")
+        )["run"]
+        gh = """gh() {
+  case "$3" in
+    */commits) echo "dependabot[bot]"; [ "$FAIL" != commits ] ;;
+    */files) echo ".github/workflows/site-ci.yml"; [ "$FAIL" != files ] ;;
+  esac
+}
+"""
+        for fail, returncode, output in (
+            ("", 0, "eligible=true\n"),
+            ("commits", 1, ""),
+            ("files", 1, ""),
+        ):
+            with self.subTest(fail=fail), tempfile.NamedTemporaryFile("r") as written:
+                result = subprocess.run(
+                    ["bash", "-c", gh + scope_run],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "FAIL": fail,
+                        "PR_NUMBER": "9",
+                        "GITHUB_REPOSITORY": "o/r",
+                        "GITHUB_OUTPUT": written.name,
+                    },
+                    check=False,
+                )
+                self.assertEqual((result.returncode, written.read()), (returncode, output))
 
     def test_auto_merge_is_revoked_when_a_later_push_leaves_scope(self):
         workflow = load_yaml(".github/workflows/dependabot-auto-merge.yml")
