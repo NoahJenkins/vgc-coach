@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .config import REPO_ROOT, RunProfile
+from .config import REPO_ROOT
 from .context import CaseFile, SkillContext, extract_rubric_fail_triggers
 from .copilot_sdk import run_session
 from .reporting import write_json
@@ -51,7 +51,6 @@ async def evaluate_skill(
     provider_name: str,
     model: str | None,
     output_dir: Path,
-    run_profile: RunProfile = "manual",
     case_limit: int | None = None,
     session_timeout: float = 900.0,
 ) -> SkillEvaluation:
@@ -61,7 +60,7 @@ async def evaluate_skill(
     if not rubric_dimension_names:
         raise ValueError(f"Rubric for {ctx.config.name} does not define any score dimensions.")
     case_results: list[CaseEvaluation] = []
-    cases = select_cases(ctx=ctx, run_profile=run_profile, case_limit=case_limit)
+    cases = ctx.cases[:case_limit]
 
     for case in cases:
         case_dir = output_dir / case.name
@@ -72,7 +71,6 @@ async def evaluate_skill(
             case=case,
             provider_name=provider_name,
             model=model,
-            run_profile=run_profile,
             session_timeout=session_timeout,
         )
         response_path = case_dir / "response.md"
@@ -164,34 +162,12 @@ async def evaluate_skill(
     )
 
 
-def select_cases(
-    *,
-    ctx: SkillContext,
-    run_profile: RunProfile,
-    case_limit: int | None,
-) -> tuple[CaseFile, ...]:
-    if run_profile == "daily_sentinel":
-        sentinel_case_name = ctx.config.sentinel_case_name
-        if not sentinel_case_name:
-            raise ValueError(f"No sentinel case is configured for {ctx.config.name}")
-        for case in ctx.cases:
-            if case.name == sentinel_case_name:
-                return (case,)
-        raise ValueError(
-            f"Sentinel case '{sentinel_case_name}' was not found for {ctx.config.name}"
-        )
-    if run_profile != "manual":
-        raise ValueError(f"Unsupported run profile '{run_profile}'")
-    return ctx.cases if case_limit is None else ctx.cases[:case_limit]
-
-
 async def _generate_case_response(
     *,
     ctx: SkillContext,
     case: CaseFile,
     provider_name: str,
     model: str | None,
-    run_profile: RunProfile,
     session_timeout: float,
 ) -> dict[str, Any]:
     prompt = "\n".join(
@@ -215,11 +191,7 @@ async def _generate_case_response(
         attachments=attachments,
         provider_name=provider_name,
         model=model,
-        allow_writes=False,
-        allow_eval_tightening=False,
-        run_profile=run_profile,
         allow_live_research=ctx.config.live_research_policy != "off",
-        config=ctx.config,
         system_message=GENERATION_SYSTEM_MESSAGE,
         timeout=session_timeout,
     )
@@ -294,11 +266,7 @@ async def _grade_case_response(
         attachments=attachments,
         provider_name=provider_name,
         model=model,
-        allow_writes=False,
-        allow_eval_tightening=False,
-        run_profile="manual",
         allow_live_research=False,
-        config=ctx.config,
         system_message=GRADING_SYSTEM_MESSAGE,
         timeout=session_timeout,
     )

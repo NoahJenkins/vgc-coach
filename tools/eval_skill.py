@@ -21,12 +21,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--model", default=None, help="Model override")
     parser.add_argument(
-        "--profile",
-        choices=("daily_sentinel", "manual"),
-        default="manual",
-        help="Run profile",
-    )
-    parser.add_argument(
         "--case-limit",
         type=int,
         default=None,
@@ -55,7 +49,6 @@ async def main() -> int:
         config=config,
         provider_name=args.provider,
         model=args.model,
-        run_profile=args.profile,
         case_limit=args.case_limit,
         session_timeout=args.session_timeout,
         report_dir=report_dir,

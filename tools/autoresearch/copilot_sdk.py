@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .config import REPO_ROOT, SkillConfig
+from .config import REPO_ROOT
 from .policy import make_permission_handler
 
 
@@ -366,14 +366,10 @@ async def run_session(
     attachments: list[dict[str, str]],
     provider_name: str,
     model: str | None,
-    allow_writes: bool,
-    allow_eval_tightening: bool,
-    run_profile: str,
     allow_live_research: bool,
-    config: SkillConfig | None,
     system_message: str,
     timeout: float = 900.0,
-    write_roots: tuple[Path, ...] | None = None,
+    write_roots: tuple[Path, ...] = (),
 ) -> CopilotRunResult:
     try:
         return await _run_session_once(
@@ -381,11 +377,7 @@ async def run_session(
             attachments=attachments,
             provider_name=provider_name,
             model=model,
-            allow_writes=allow_writes,
-            allow_eval_tightening=allow_eval_tightening,
-            run_profile=run_profile,
             allow_live_research=allow_live_research,
-            config=config,
             system_message=system_message,
             timeout=timeout,
             write_roots=write_roots,
@@ -403,11 +395,7 @@ async def run_session(
                 attachments=attachments,
                 provider_name="byok-openai",
                 model=fallback_model,
-                allow_writes=allow_writes,
-                allow_eval_tightening=allow_eval_tightening,
-                run_profile=run_profile,
                 allow_live_research=allow_live_research,
-                config=config,
                 system_message=(
                     f"{system_message}\n\n"
                     "Note: this session fell back to the configured BYOK OpenAI provider because "
@@ -425,14 +413,10 @@ async def _run_session_once(
     attachments: list[dict[str, str]],
     provider_name: str,
     model: str | None,
-    allow_writes: bool,
-    allow_eval_tightening: bool,
-    run_profile: str,
     allow_live_research: bool,
-    config: SkillConfig | None,
     system_message: str,
     timeout: float,
-    write_roots: tuple[Path, ...] | None = None,
+    write_roots: tuple[Path, ...] = (),
 ) -> CopilotRunResult:
     recorder = SessionRecorder()
     effective_model = model or (os.environ.get("OPENAI_MODEL") if provider_name == "byok-openai" else None)
@@ -468,10 +452,6 @@ async def _run_session_once(
 
         session = await client.create_session(
             on_permission_request=make_permission_handler(
-                config=config,
-                allow_writes=allow_writes,
-                allow_eval_tightening=allow_eval_tightening,
-                run_profile=run_profile,
                 allow_live_research=allow_live_research,
                 recorder=recorder,
                 attachment_paths=tuple(
