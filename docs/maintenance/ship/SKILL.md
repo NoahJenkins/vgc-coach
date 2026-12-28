@@ -19,9 +19,7 @@ Nobody watches the thread. Do not stop between steps.
 4. **Queue the merge.** In `auto-merge` mode, queue a squash merge. GitHub
    merges when the required checks pass.
    - In T3 Code, call `pull_request_merge` with `auto: true` and
-     `method: "squash"`. Do not queue it with `gh pr merge`: T3 Code takes
-     that command as a merge you already know about, so the merge itself
-     never wakes you and the thread stops there.
+     `method: "squash"`.
    - Elsewhere, run `gh pr merge <n> --auto --squash`.
 
    Never use `--admin` or another bypass. In `stop at ready` mode, do not
