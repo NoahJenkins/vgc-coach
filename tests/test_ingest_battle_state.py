@@ -53,51 +53,14 @@ def minimal_document() -> dict:
 
 
 @functools.cache
-def load_cli(cli_path: Path) -> types.ModuleType:
-    """Execute one CLI copy as its own module, without writing __pycache__."""
-    module = types.ModuleType("battle_state_cli_" + cli_path.parents[1].name.replace("-", "_"))
-    module.__file__ = str(cli_path)
-    # dataclasses looks the defining module up in sys.modules.
-    sys.modules[module.__name__] = module
-    exec(compile(cli_path.read_bytes(), str(cli_path), "exec"), module.__dict__)
-    return module
+def cli_code(cli_path: Path) -> types.CodeType:
+    return compile(cli_path.read_bytes(), str(cli_path), "exec")
 
 
 class BattleStateIngestionTests(unittest.TestCase):
     maxDiff = None
 
     def run_cli(
-        self,
-        input_path: str,
-        *arguments: str,
-        stdin: bytes | None = None,
-        cli_path: Path = CLI_PATH,
-    ) -> subprocess.CompletedProcess[bytes]:
-        """Call the CLI's main() in this process.
-
-        The cases below need about 200 runs. A new interpreter for each one was
-        most of the CPU time of the whole test suite.
-        test_every_cli_runs_as_a_script covers the real process boundary.
-        """
-        argv = [input_path, *arguments]
-        stdout, stderr = io.BytesIO(), io.BytesIO()
-        with mock.patch.multiple(
-            sys,
-            stdin=io.TextIOWrapper(io.BytesIO(stdin or b""), encoding="utf-8"),
-            stdout=io.TextIOWrapper(stdout, encoding="utf-8", write_through=True),
-            stderr=io.TextIOWrapper(
-                stderr, encoding="utf-8", errors="backslashreplace", write_through=True
-            ),
-        ):
-            returncode = load_cli(cli_path).main(argv)
-            # Detached so that closing the wrappers keeps the captured bytes.
-            sys.stdout.detach()
-            sys.stderr.detach()
-        return subprocess.CompletedProcess(
-            argv, returncode, stdout.getvalue(), stderr.getvalue()
-        )
-
-    def run_script(
         self,
         input_path: str,
         *arguments: str,
@@ -113,43 +76,84 @@ class BattleStateIngestionTests(unittest.TestCase):
             check=False,
         )
 
+    def run_in_process(
+        self, input_path: str, *, cli_path: Path
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Execute the whole script as __main__ without a new interpreter.
+
+        About 200 document cases use this. A new interpreter for each one was
+        most of the CPU time of the whole test suite. Tests of options, stdin,
+        output files and parser limits use run_cli, which is a real process.
+        """
+        argv = [str(cli_path), input_path]
+        stdout, stderr = io.BytesIO(), io.BytesIO()
+        script = types.ModuleType("__main__")
+        script.__file__ = str(cli_path)
+        test_main = sys.modules["__main__"]
+        returncode: object = 0
+        with mock.patch.multiple(
+            sys,
+            argv=argv,
+            stdout=io.TextIOWrapper(stdout, encoding="utf-8", write_through=True),
+            stderr=io.TextIOWrapper(
+                stderr, encoding="utf-8", errors="backslashreplace", write_through=True
+            ),
+        ):
+            sys.modules["__main__"] = script
+            try:
+                exec(cli_code(cli_path), script.__dict__)
+            except SystemExit as exc:
+                returncode = exc.code
+            finally:
+                sys.modules["__main__"] = test_main
+                # Detached so that closing the wrappers keeps the captured bytes.
+                sys.stdout.detach()
+                sys.stderr.detach()
+        return subprocess.CompletedProcess(
+            argv, returncode, stdout.getvalue(), stderr.getvalue()
+        )
+
     def run_document(
         self,
         document: dict,
-        *arguments: str,
         cli_path: Path = CLI_PATH,
     ):
         with tempfile.TemporaryDirectory() as tmp:
             input_path = Path(tmp) / "battle.json"
             input_path.write_text(json.dumps(document))
-            return self.run_cli(str(input_path), *arguments, cli_path=cli_path)
+            return self.run_in_process(str(input_path), cli_path=cli_path)
 
-    def test_every_cli_runs_as_a_script(self):
-        valid = json.dumps(minimal_document()).encode()
+    def test_in_process_cases_match_a_real_process_for_every_cli(self):
+        invalid = minimal_document()
+        del invalid["format_provenance"]
         for cli_path in ALL_CLI_PATHS:
-            for payload, returncode in ((valid, 0), (b'{"schema_version":', 2)):
-                with self.subTest(cli=cli_path, returncode=returncode):
-                    script = self.run_script("-", stdin=payload, cli_path=cli_path)
-                    in_process = self.run_cli("-", stdin=payload, cli_path=cli_path)
+            for document, returncode in ((minimal_document(), 0), (invalid, 2)):
+                with self.subTest(cli=cli_path, returncode=returncode), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    input_path = Path(tmp) / "battle.json"
+                    input_path.write_text(json.dumps(document))
 
-                    self.assertEqual(script.returncode, returncode)
-                    self.assertEqual(script.returncode, in_process.returncode)
-                    self.assertEqual(script.stdout, in_process.stdout)
-                    self.assertEqual(script.stderr, in_process.stderr)
+                    process = self.run_cli(str(input_path), cli_path=cli_path)
+                    in_process = self.run_in_process(str(input_path), cli_path=cli_path)
 
-    def test_every_script_forwards_its_options(self):
-        for cli_path in ALL_CLI_PATHS:
+                    self.assertEqual(process.returncode, returncode)
+                    self.assertEqual(process.returncode, in_process.returncode)
+                    self.assertEqual(process.stdout, in_process.stdout)
+                    self.assertEqual(process.stderr, in_process.stderr)
+
+    def test_every_packaged_script_forwards_its_options(self):
+        expected = self.run_cli(str(EXAMPLE_PATH), "--pretty").stdout
+        for cli_path in ALL_CLI_PATHS[1:]:
             with self.subTest(cli=cli_path), tempfile.TemporaryDirectory() as tmp:
-                output_path = Path(tmp) / "nested" / "canonical.json"
+                output_path = Path(tmp) / "canonical.json"
 
-                script = self.run_script(
+                result = self.run_cli(
                     str(EXAMPLE_PATH), "--output", str(output_path), "--pretty", cli_path=cli_path
                 )
-                in_process = self.run_cli(str(EXAMPLE_PATH), "--pretty", cli_path=cli_path)
 
-                self.assertEqual(script.returncode, 0, script.stderr.decode())
-                self.assertEqual(script.stdout, b"")
-                self.assertEqual(output_path.read_bytes(), in_process.stdout)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(output_path.read_bytes(), expected)
 
     def test_schema_is_draft_2020_12_with_stable_identifier(self):
         schema = json.loads(SCHEMA_PATH.read_text())
