@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-import functools
-import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
-from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +22,7 @@ ALL_CLI_PATHS = (
     REPO_ROOT / "plugins" / "vgc-coach-opencode" / "tools" / "ingest_battle_state.py",
 )
 SCHEMA_PATH = REPO_ROOT / "data" / "schemas" / "battle-state-v1.schema.json"
+FORK_SERVER_PATH = REPO_ROOT / "tests" / "cli_fork_server.py"
 EXAMPLE_PATH = REPO_ROOT / "data" / "fixtures" / "battle-state-v1.example.json"
 
 
@@ -52,13 +50,15 @@ def minimal_document() -> dict:
     }
 
 
-@functools.cache
-def cli_code(cli_path: Path) -> types.CodeType:
-    return compile(cli_path.read_bytes(), str(cli_path), "exec")
-
-
 class BattleStateIngestionTests(unittest.TestCase):
     maxDiff = None
+    fork_servers: dict[Path, subprocess.Popen[bytes]] = {}
+
+    @classmethod
+    def tearDownClass(cls):
+        while cls.fork_servers:
+            _, server = cls.fork_servers.popitem()
+            server.communicate()
 
     def run_cli(
         self,
@@ -76,42 +76,34 @@ class BattleStateIngestionTests(unittest.TestCase):
             check=False,
         )
 
-    def run_in_process(
-        self, input_path: str, *, cli_path: Path
+    def run_forked(
+        self, input_path: Path, *, cli_path: Path
     ) -> subprocess.CompletedProcess[bytes]:
-        """Execute the whole script as __main__ without a new interpreter.
+        """Run the CLI in its own process, forked from a warm interpreter.
 
-        About 200 document cases use this. A new interpreter for each one was
-        most of the CPU time of the whole test suite. Tests of options, stdin,
-        output files and parser limits use run_cli, which is a real process.
+        About 200 document cases use this. Starting an interpreter for each one
+        was most of the CPU time of the whole test suite.
         """
-        argv = [str(cli_path), input_path]
-        stdout, stderr = io.BytesIO(), io.BytesIO()
-        script = types.ModuleType("__main__")
-        script.__file__ = str(cli_path)
-        test_main = sys.modules["__main__"]
-        returncode: object = 0
-        with mock.patch.multiple(
-            sys,
-            argv=argv,
-            stdout=io.TextIOWrapper(stdout, encoding="utf-8", write_through=True),
-            stderr=io.TextIOWrapper(
-                stderr, encoding="utf-8", errors="backslashreplace", write_through=True
-            ),
-        ):
-            sys.modules["__main__"] = script
-            try:
-                exec(cli_code(cli_path), script.__dict__)
-            except SystemExit as exc:
-                # A process that exits without a status reports success.
-                returncode = 0 if exc.code is None else exc.code
-            finally:
-                sys.modules["__main__"] = test_main
-                # Detached so that closing the wrappers keeps the captured bytes.
-                sys.stdout.detach()
-                sys.stderr.detach()
+        if not hasattr(os, "fork"):
+            return self.run_cli(str(input_path), cli_path=cli_path)
+        server = self.fork_servers.get(cli_path)
+        if server is None:
+            server = self.fork_servers[cli_path] = subprocess.Popen(
+                [sys.executable, str(FORK_SERVER_PATH), str(cli_path)],
+                cwd=REPO_ROOT,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+        stdout_path = input_path.with_name("stdout")
+        stderr_path = input_path.with_name("stderr")
+        arguments = [str(input_path)]
+        request = json.dumps([arguments, str(stdout_path), str(stderr_path)])
+        server.stdin.write(request.encode() + b"\n")
+        server.stdin.flush()
+        # An empty reply means that the server died; int() then fails the test.
+        returncode = int(server.stdout.readline())
         return subprocess.CompletedProcess(
-            argv, returncode, stdout.getvalue(), stderr.getvalue()
+            arguments, returncode, stdout_path.read_bytes(), stderr_path.read_bytes()
         )
 
     def run_document(
@@ -122,9 +114,9 @@ class BattleStateIngestionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             input_path = Path(tmp) / "battle.json"
             input_path.write_text(json.dumps(document))
-            return self.run_in_process(str(input_path), cli_path=cli_path)
+            return self.run_forked(input_path, cli_path=cli_path)
 
-    def test_in_process_cases_match_a_real_process_for_every_cli(self):
+    def test_forked_runs_match_a_new_process_for_every_cli(self):
         invalid = minimal_document()
         del invalid["format_provenance"]
         for cli_path in ALL_CLI_PATHS:
@@ -135,12 +127,42 @@ class BattleStateIngestionTests(unittest.TestCase):
                     input_path.write_text(json.dumps(document))
 
                     process = self.run_cli(str(input_path), cli_path=cli_path)
-                    in_process = self.run_in_process(str(input_path), cli_path=cli_path)
+                    forked = self.run_forked(input_path, cli_path=cli_path)
 
                     self.assertEqual(process.returncode, returncode)
-                    self.assertEqual(process.returncode, in_process.returncode)
-                    self.assertEqual(process.stdout, in_process.stdout)
-                    self.assertEqual(process.stderr, in_process.stderr)
+                    self.assertEqual(process.returncode, forked.returncode)
+                    self.assertEqual(process.stdout, forked.stdout)
+                    self.assertEqual(process.stderr, forked.stderr)
+
+    def test_forked_runs_report_exits_and_output_like_a_new_process(self):
+        bodies = (
+            "sys.exit()",
+            "sys.exit(512)",
+            "sys.exit(0.0)",
+            "sys.exit('message')",
+            "raise ValueError('message')",
+            "os.write(1, b'raw'); print('buffered')",
+            "os.kill(os.getpid(), 9)",
+            "sys.set_int_max_str_digits(0)",
+            "int('9' * 5000)",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "script.py"
+            script.write_text("import os, sys\nexec(open(sys.argv[1]).read())\n")
+            body_path = Path(tmp) / "body.py"
+            for body in bodies:
+                with self.subTest(body=body):
+                    body_path.write_text(body)
+
+                    process = self.run_cli(str(body_path), cli_path=script)
+                    forked = self.run_forked(body_path, cli_path=script)
+
+                    self.assertEqual(process.returncode, forked.returncode)
+                    self.assertEqual(process.stdout, forked.stdout)
+                    # A forked traceback has one more frame above the script.
+                    self.assertEqual(
+                        process.stderr.splitlines()[-1:], forked.stderr.splitlines()[-1:]
+                    )
 
     def test_every_packaged_script_forwards_its_options(self):
         expected = self.run_cli(str(EXAMPLE_PATH), "--pretty").stdout
