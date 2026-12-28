@@ -699,42 +699,36 @@ class BattleStateIngestionTests(unittest.TestCase):
         ]
         date_pattern = schema["$defs"]["rfc3339DateTime"]["pattern"]
 
-        def javascript_matches(pattern: str, value: str) -> bool:
-            completed = subprocess.run(
-                [
-                    node,
-                    "-e",
-                    "const [p,v]=process.argv.slice(1); process.exit(new RegExp(p, 'u').test(v) ? 0 : 1)",
-                    pattern,
-                    value,
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
-            self.assertIn(completed.returncode, (0, 1), completed.stderr.decode())
-            return completed.returncode == 0
-
-        for pattern in anchored_patterns:
-            with self.subTest(pattern=pattern):
-                self.assertTrue(javascript_matches(pattern, "regulation-m-b"))
-                self.assertFalse(javascript_matches(pattern, "regulation-m-b\n"))
-        self.assertTrue(javascript_matches(reveal_pattern, "useful evidence"))
-        self.assertFalse(javascript_matches(reveal_pattern, "\u0085"))
-        for value in (
-            "2026-08-06T24:00:00Z",
-            "2026-08-06T12:00:00+00:60",
-            "0000-01-01T00:00:00Z",
-        ):
-            with self.subTest(date=value):
-                self.assertFalse(javascript_matches(date_pattern, value))
-        for value in (
-            "2026-08-06T23:59:59+23:59",
-            "2026-12-31T23:59:60Z",
-            "2026-08-06t12:00:00.123456789z",
-        ):
-            with self.subTest(date=value):
-                self.assertTrue(javascript_matches(date_pattern, value))
+        cases = [
+            *((pattern, "regulation-m-b", True) for pattern in anchored_patterns),
+            *((pattern, "regulation-m-b\n", False) for pattern in anchored_patterns),
+            (reveal_pattern, "useful evidence", True),
+            (reveal_pattern, "\u0085", False),
+            (date_pattern, "2026-08-06T24:00:00Z", False),
+            (date_pattern, "2026-08-06T12:00:00+00:60", False),
+            (date_pattern, "0000-01-01T00:00:00Z", False),
+            (date_pattern, "2026-08-06T23:59:59+23:59", True),
+            (date_pattern, "2026-12-31T23:59:60Z", True),
+            (date_pattern, "2026-08-06t12:00:00.123456789z", True),
+        ]
+        completed = subprocess.run(
+            [
+                node,
+                "-e",
+                "const cases = JSON.parse(process.argv[1]); console.log(JSON.stringify("
+                "cases.map(([pattern, value]) => new RegExp(pattern, 'u').test(value))))",
+                json.dumps(cases),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr.decode())
+        matches = json.loads(completed.stdout)
+        self.assertEqual(len(matches), len(cases))
+        for (pattern, value, expected), matched in zip(cases, matches):
+            with self.subTest(pattern=pattern, value=value):
+                self.assertEqual(matched, expected)
 
     def test_outcome_result_is_from_self_perspective_and_matches_winner(self):
         invalid_outcomes = (
