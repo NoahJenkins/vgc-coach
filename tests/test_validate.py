@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -164,6 +165,31 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(commands_run, ["success", "failure"])
         self.assertIn("failing controlled command", stderr.getvalue())
         self.assertIn("exit code 7", stderr.getvalue())
+
+    def test_interpreter_is_used_only_with_the_pinned_versions_its_scope_needs(self):
+        module = load_validate_module()
+        pins = dict(line.split("==") for line in module.REQUIREMENTS.read_text().split())
+        shared = mock.Mock()
+        shared.environment_python.return_value = "/shared/python"
+        only_yaml = {"PyYAML": pins["PyYAML"]}
+        old_sdk = {**pins, "github-copilot-sdk": "0.0.1"}
+
+        for installed, scope, expected in (
+            (pins, "all", sys.executable),
+            (only_yaml, "site", sys.executable),
+            (only_yaml, "core", "/shared/python"),
+            (old_sdk, "core", "/shared/python"),
+            ({}, "site", "/shared/python"),
+        ):
+            def version(name):
+                if name not in installed:
+                    raise module.metadata.PackageNotFoundError(name)
+                return installed[name]
+
+            with self.subTest(installed=installed, scope=scope), mock.patch.object(
+                module.metadata, "version", version
+            ), mock.patch.dict(sys.modules, {"dev_python": shared}):
+                self.assertEqual(module.select_python(scope), expected)
 
     def test_missing_prerequisite_fails_before_running_commands(self):
         module = load_validate_module()
