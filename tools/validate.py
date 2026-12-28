@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Run the repository's supported validation scopes."""
+"""Run the repository's supported validation scopes.
+
+Independent checks run at the same time. A check that passes prints its output
+when it ends. The output of every failed check comes last, so one run shows all
+that is wrong, and the end of a log is enough to see it.
+"""
 
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 import shutil
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -25,26 +33,26 @@ class ValidationStep:
     working_directory: Path = Path(".")
 
 
-def build_validation_steps(
+# Steps in a lane run in order and stop at the first failure. Lanes are
+# independent of each other.
+Lane = tuple[ValidationStep, ...]
+
+
+def build_validation_lanes(
     scope: str,
     *,
     python_executable: str = sys.executable,
     node_executable: str = "node",
-) -> tuple[ValidationStep, ...]:
-    core_steps = (
+) -> tuple[Lane, ...]:
+    test_steps = tuple(
         ValidationStep(
-            "Python tests",
-            (
-                python_executable,
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                "tests",
-                "-p",
-                "test_*.py",
-            ),
-        ),
+            f"tests/{path.name}",
+            (python_executable, "-m", "unittest", "discover", "-s", "tests", "-p", path.name),
+        )
+        for path in sorted((REPO_ROOT / "tests").glob("test_*.py"))
+    )
+    core_steps = (
+        *test_steps,
         ValidationStep(
             "source-registry render check",
             (python_executable, "tools/render_source_registry_docs.py", "check"),
@@ -66,69 +74,88 @@ def build_validation_steps(
             (python_executable, "tools/build_plugins.py", "check"),
         ),
     )
-    site_steps = (
-        ValidationStep(
-            "generated site trust-data check",
-            (python_executable, "tools/generate_site_trust_data.py", "check"),
+    core_lanes = tuple((step,) for step in core_steps)
+    site_lanes = (
+        (
+            ValidationStep(
+                "generated site trust-data check",
+                (python_executable, "tools/generate_site_trust_data.py", "check"),
+            ),
         ),
-        ValidationStep(
-            "production site build",
-            (node_executable, "build.mjs"),
-            working_directory=Path("site"),
-        ),
-        ValidationStep(
-            "site bundle budget check",
-            (python_executable, "tools/check_site_bundle.py"),
+        (
+            ValidationStep(
+                "production site build",
+                (node_executable, "build.mjs"),
+                working_directory=Path("site"),
+            ),
+            ValidationStep(
+                "site bundle budget check",
+                (python_executable, "tools/check_site_bundle.py"),
+            ),
         ),
     )
     if scope == "core":
-        return core_steps
+        return core_lanes
     if scope == "site":
-        return site_steps
+        return site_lanes
     if scope == "all":
-        return (*core_steps, *site_steps)
+        return (*core_lanes, *site_lanes)
     raise ValueError(f"Unsupported validation scope: {scope}")
 
 
-def run_validation_steps(
-    steps: Iterable[ValidationStep],
+def run_validation_lanes(
+    lanes: Iterable[Lane],
     *,
     repo_root: Path = REPO_ROOT,
 ) -> int:
-    selected_steps = tuple(steps)
-    for step in selected_steps:
-        executable = step.argv[0]
-        if shutil.which(executable) is None:
-            print(
-                f"Missing prerequisite for {step.name}: executable {executable!r} "
-                "was not found on PATH.",
-                file=sys.stderr,
-            )
-            return 2
+    selected_lanes = tuple(lanes)
+    for lane in selected_lanes:
+        for step in lane:
+            executable = step.argv[0]
+            if shutil.which(executable) is None:
+                print(
+                    f"Missing prerequisite for {step.name}: executable {executable!r} "
+                    "was not found on PATH.",
+                    file=sys.stderr,
+                )
+                return 2
 
-    for step in selected_steps:
-        print(f"==> {step.name}", flush=True)
-        print(f"$ {shlex.join(step.argv)}", flush=True)
-        try:
-            completed = subprocess.run(
-                step.argv,
-                cwd=repo_root / step.working_directory,
-                check=False,
-            )
-        except OSError as exc:
-            print(
-                f"Could not run validation step {step.name}: {exc}",
-                file=sys.stderr,
-            )
-            return 2
-        if completed.returncode != 0:
-            print(
-                f"Validation step {step.name} failed with exit code "
-                f"{completed.returncode}: {shlex.join(step.argv)}",
-                file=sys.stderr,
-            )
-            return completed.returncode if completed.returncode > 0 else 1
-    return 0
+    output_lock = threading.Lock()
+
+    def run_lane(lane: Lane) -> tuple[str, str, int] | None:
+        """Return the output, message, and exit code of the lane's failure, if any."""
+        for step in lane:
+            try:
+                completed = subprocess.run(
+                    step.argv,
+                    cwd=repo_root / step.working_directory,
+                    check=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    errors="replace",
+                )
+            except OSError as exc:
+                return "", f"Could not run validation step {step.name}: {exc}", 2
+            output = f"==> {step.name}\n$ {shlex.join(step.argv)}\n{completed.stdout}"
+            if completed.returncode != 0:
+                return (
+                    output,
+                    f"Validation step {step.name} failed with exit code "
+                    f"{completed.returncode}: {shlex.join(step.argv)}",
+                    completed.returncode if completed.returncode > 0 else 1,
+                )
+            with output_lock:
+                print(output, flush=True)
+        return None
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        failures = [failure for failure in pool.map(run_lane, selected_lanes) if failure]
+    for output, _, _ in failures:
+        print(output, flush=True)
+    for _, message, _ in failures:
+        print(message, file=sys.stderr)
+    return failures[0][2] if failures else 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -164,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"Could not build the shared Python environment: {exc}", file=sys.stderr)
         return 2
-    return run_validation_steps(build_validation_steps(args.scope, python_executable=python))
+    return run_validation_lanes(build_validation_lanes(args.scope, python_executable=python))
 
 
 if __name__ == "__main__":
