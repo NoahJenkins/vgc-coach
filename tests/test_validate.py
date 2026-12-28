@@ -27,37 +27,40 @@ class ValidateTests(unittest.TestCase):
     def test_scope_selects_expected_commands(self):
         module = load_validate_module()
 
-        core = module.build_validation_steps(
+        core = module.build_validation_lanes(
             "core",
             python_executable="/controlled/python",
             node_executable="controlled-node",
         )
-        site = module.build_validation_steps(
+        site = module.build_validation_lanes(
             "site",
             python_executable="/controlled/python",
             node_executable="controlled-node",
         )
-        all_steps = module.build_validation_steps(
+        all_lanes = module.build_validation_lanes(
             "all",
             python_executable="/controlled/python",
             node_executable="controlled-node",
         )
 
         self.assertEqual(
-            [(step.name, step.argv) for step in core],
+            [(step.name, step.argv) for (step,) in core],
             [
-                (
-                    "Python tests",
+                *(
                     (
-                        "/controlled/python",
-                        "-m",
-                        "unittest",
-                        "discover",
-                        "-s",
-                        "tests",
-                        "-p",
-                        "test_*.py",
-                    ),
+                        f"tests/{path.name}",
+                        (
+                            "/controlled/python",
+                            "-m",
+                            "unittest",
+                            "discover",
+                            "-s",
+                            "tests",
+                            "-p",
+                            path.name,
+                        ),
+                    )
+                    for path in sorted((REPO_ROOT / "tests").glob("test_*.py"))
                 ),
                 (
                     "source-registry render check",
@@ -93,32 +96,39 @@ class ValidateTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            [(step.name, step.argv, step.working_directory) for step in site],
             [
-                (
-                    "generated site trust-data check",
+                [(step.name, step.argv, step.working_directory) for step in lane]
+                for lane in site
+            ],
+            [
+                [
                     (
-                        "/controlled/python",
-                        "tools/generate_site_trust_data.py",
-                        "check",
+                        "generated site trust-data check",
+                        (
+                            "/controlled/python",
+                            "tools/generate_site_trust_data.py",
+                            "check",
+                        ),
+                        Path("."),
                     ),
-                    Path("."),
-                ),
-                (
-                    "production site build",
-                    ("controlled-node", "build.mjs"),
-                    Path("site"),
-                ),
-                (
-                    "site bundle budget check",
-                    ("/controlled/python", "tools/check_site_bundle.py"),
-                    Path("."),
-                ),
+                ],
+                [
+                    (
+                        "production site build",
+                        ("controlled-node", "build.mjs"),
+                        Path("site"),
+                    ),
+                    (
+                        "site bundle budget check",
+                        ("/controlled/python", "tools/check_site_bundle.py"),
+                        Path("."),
+                    ),
+                ],
             ],
         )
-        self.assertEqual(all_steps, (*core, *site))
+        self.assertEqual(all_lanes, (*core, *site))
 
-    def test_command_failure_propagates_exit_code_and_stops_later_steps(self):
+    def test_failure_stops_its_lane_but_not_the_others(self):
         module = load_validate_module()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -127,7 +137,9 @@ class ValidateTests(unittest.TestCase):
             failure_path = tmp_path / "failure.py"
             never_path = tmp_path / "never.py"
             success_path.write_text(
+                "import time\n"
                 "from pathlib import Path\n"
+                f"while not Path({str(log_path)!r}).exists(): time.sleep(0.01)\n"
                 f"Path({str(log_path)!r}).open('a').write('success\\n')\n"
             )
             failure_path.write_text(
@@ -140,31 +152,45 @@ class ValidateTests(unittest.TestCase):
                 "from pathlib import Path\n"
                 f"Path({str(log_path)!r}).open('a').write('never\\n')\n"
             )
-            steps = (
-                module.ValidationStep(
-                    "successful controlled command",
-                    (sys.executable, str(success_path)),
+            failing = module.ValidationStep(
+                "failing controlled command",
+                (sys.executable, str(failure_path)),
+            )
+            lanes = (
+                (
+                    failing,
+                    module.ValidationStep(
+                        "unreached controlled command",
+                        (sys.executable, str(never_path)),
+                    ),
                 ),
-                module.ValidationStep(
-                    "failing controlled command",
-                    (sys.executable, str(failure_path)),
-                ),
-                module.ValidationStep(
-                    "unreached controlled command",
-                    (sys.executable, str(never_path)),
+                (
+                    module.ValidationStep(
+                        "successful controlled command",
+                        (sys.executable, str(success_path)),
+                    ),
+                    module.ValidationStep(
+                        "second failing controlled command",
+                        (sys.executable, "-c", "raise SystemExit('second lane')"),
+                    ),
                 ),
             )
 
-            stderr = io.StringIO()
-            with contextlib.redirect_stderr(stderr):
-                exit_code = module.run_validation_steps(steps, repo_root=REPO_ROOT)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                exit_code = module.run_validation_lanes(lanes, repo_root=REPO_ROOT)
 
             commands_run = log_path.read_text().splitlines()
 
         self.assertEqual(exit_code, 7)
-        self.assertEqual(commands_run, ["success", "failure"])
-        self.assertIn("failing controlled command", stderr.getvalue())
-        self.assertIn("exit code 7", stderr.getvalue())
+        self.assertEqual(commands_run, ["failure", "success"])
+        self.assertIn("step failing controlled command failed with exit code 7", stderr.getvalue())
+        self.assertIn("step second failing controlled command failed", stderr.getvalue())
+        self.assertIn("second lane", stdout.getvalue())
+        self.assertLess(
+            stdout.getvalue().index("==> successful controlled command"),
+            stdout.getvalue().index("==> failing controlled command"),
+        )
 
     def test_interpreter_is_used_only_with_the_pinned_versions_its_scope_needs(self):
         module = load_validate_module()
@@ -200,7 +226,7 @@ class ValidateTests(unittest.TestCase):
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            exit_code = module.run_validation_steps((step,), repo_root=REPO_ROOT)
+            exit_code = module.run_validation_lanes(((step,),), repo_root=REPO_ROOT)
 
         self.assertEqual(exit_code, 2)
         self.assertIn("Missing prerequisite", stderr.getvalue())
@@ -225,7 +251,7 @@ class ValidateTests(unittest.TestCase):
                 working_directory=Path("child"),
             )
 
-            exit_code = module.run_validation_steps((step,), repo_root=tmp_path)
+            exit_code = module.run_validation_lanes(((step,),), repo_root=tmp_path)
 
             self.assertEqual(exit_code, 0)
             self.assertEqual(marker.read_text(), str(child.resolve()))
