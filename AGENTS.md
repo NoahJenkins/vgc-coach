@@ -122,6 +122,9 @@ Finished work in this repository is a merged pull request. Use the `ship`
 skill in `docs/maintenance/ship/` for every change. This rule replaces any
 general instruction to stop at a local change.
 
+Merge or queue a merge only when the required checks pass and Codex is clean on
+the exact head commit. The `ship` skill says how to check.
+
 A merge to `main` deploys the site to production on Vercel. This mode permits
 that deploy. It does not release the plugin. Plugin releases start by hand.
 
