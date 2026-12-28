@@ -124,3 +124,11 @@ general instruction to stop at a local change.
 
 A merge to `main` deploys the site to production on Vercel. This mode permits
 that deploy. It does not release the plugin. Plugin releases start by hand.
+
+Branches named `ci/**` and `dependabot/**` get no Vercel preview, so their pull
+requests have no Vercel check. Do not wait for one: `site-build` still builds
+the site. On every other branch, the Vercel check must pass before a merge.
+Use a `ci/` branch only when the change cannot alter the built site. The build
+reads only `site/`, so a change to any file there needs another branch name.
+That includes `site/src/generated/trustData.ts`, which changes when the source
+registry or the current regulation snapshot does.
