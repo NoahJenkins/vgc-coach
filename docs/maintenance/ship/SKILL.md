@@ -38,9 +38,7 @@ Nobody watches the thread. Do not stop between steps.
    green `review-gate` alone is not enough. Then, in `auto-merge` mode, squash
    merge that head.
    - In T3 Code, call `pull_request_merge` with `auto: true`,
-     `method: "squash"`, and `expectedHeadSha`. Do not use `gh pr merge`: T3
-     Code takes that command as a merge you already know about, so the merge
-     itself never wakes you and the thread stops there.
+     `method: "squash"`, and `expectedHeadSha`.
    - Elsewhere, run
      `gh pr merge <n> --auto --squash --match-head-commit <sha>`.
 
