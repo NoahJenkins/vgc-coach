@@ -16,14 +16,21 @@ Nobody watches the thread. Do not stop between steps.
    does the goal.
 2. **Prove it.** See "Proof".
 3. **File the PR.** See "Pull request".
-4. **Queue the merge.** In `auto-merge` mode, run
-   `gh pr merge <n> --auto --squash`. GitHub merges when the required checks
-   pass. Never use `--admin` or another bypass. In `stop at ready` mode, do
-   not queue a merge.
-5. **Watch.** In T3 Code, call `watch_pull_request` and end the turn. It wakes
-   you when checks fail or pass, and on reviews, comments, and conflicts.
-   Elsewhere, run `gh pr checks <n> --required --watch`, then read new reviews
-   and comments. Never write your own polling loop.
+4. **Queue the merge.** In `auto-merge` mode, queue a squash merge. GitHub
+   merges when the required checks pass.
+   - In T3 Code, call `pull_request_merge` with `auto: true` and
+     `method: "squash"`. Do not queue it with `gh pr merge`: T3 Code takes
+     that command as a merge you already know about, so the merge itself
+     never wakes you and the thread stops there.
+   - Elsewhere, run `gh pr merge <n> --auto --squash`.
+
+   Never use `--admin` or another bypass. In `stop at ready` mode, do not
+   queue a merge.
+5. **Watch.** In T3 Code, call `watch_pull_request` with `until: "merged"` and
+   end the turn. It wakes you when checks fail or pass, on reviews, comments,
+   and conflicts, and when the pull request merges. Elsewhere, run
+   `gh pr checks <n> --required --watch`, then read new reviews and comments.
+   Never write your own polling loop.
 6. **Fix.** On each wake, handle the news (see "Findings"). Get proof for each
    fix before you push. If `gh pr view <n> --json mergeStateStatus` shows
    `BEHIND`, run `gh pr update-branch <n>`.
