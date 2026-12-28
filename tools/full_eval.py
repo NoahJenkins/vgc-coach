@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 from pathlib import Path
 
-from autoresearch.config import DEFAULT_REPORT_ROOT, SKILL_CONFIGS, get_skill_config, parse_run_date
+from autoresearch.config import DEFAULT_REPORT_ROOT, SKILL_CONFIGS, get_skill_config, positive_int, parse_run_date
 from autoresearch.reporting import current_timestamp, reset_report_dir, write_json, write_run_status, write_summary
 from autoresearch.results import FullEvalResult, FullEvalSkillReport, aggregate_verification_state
 from autoresearch.standalone import run_standalone_eval
@@ -29,7 +30,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", default=None, help="Model override")
     parser.add_argument(
         "--case-limit",
-        type=int,
+        type=positive_int,
         default=None,
         help="Limit evals to the first N cases for smoke testing",
     )
@@ -202,6 +203,11 @@ async def main() -> int:
 
     try:
         skill_names = _resolve_skill_names(args.skills)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+    try:
         result = await run_full_eval_suite(
             skill_names=skill_names,
             provider_name=args.provider,

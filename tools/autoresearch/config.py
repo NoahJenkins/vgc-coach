@@ -63,6 +63,13 @@ SKILL_CONFIGS: dict[str, SkillConfig] = {
 }
 
 
+def positive_int(raw_value: str) -> int:
+    value = int(raw_value)
+    if value < 1:
+        raise ValueError
+    return value
+
+
 def parse_run_date(raw_date: str | None) -> date:
     if not raw_date:
         return datetime.now().date()

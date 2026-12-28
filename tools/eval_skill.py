@@ -5,7 +5,7 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from autoresearch.config import DEFAULT_REPORT_ROOT, choose_skill, parse_run_date
+from autoresearch.config import DEFAULT_REPORT_ROOT, choose_skill, positive_int, parse_run_date
 from autoresearch.standalone import run_standalone_eval
 
 
@@ -22,7 +22,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", default=None, help="Model override")
     parser.add_argument(
         "--case-limit",
-        type=int,
+        type=positive_int,
         default=None,
         help="Limit evals to the first N cases for smoke testing",
     )

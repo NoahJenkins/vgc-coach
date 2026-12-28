@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import importlib.metadata
-import importlib.util
+import io
 import json
 import os
 import re
@@ -28,7 +28,6 @@ from autoresearch.copilot_sdk import (  # noqa: E402
     CopilotSessionRuntimeError,
     SessionRecorder,
     SessionProgressTracker,
-    _run_session_once,
     compute_hard_cap_timeout,
     run_session,
     validate_github_token_auth,
@@ -41,7 +40,9 @@ from autoresearch.context import (  # noqa: E402
 )
 from autoresearch.evals import (  # noqa: E402
     _build_research_trace,
+    _extract_rubric_dimension_names,
     _normalize_evaluation_payload,
+    evaluate_skill,
 )
 from autoresearch.policy import make_permission_handler  # noqa: E402
 from autoresearch.results import (  # noqa: E402
@@ -55,13 +56,31 @@ from autoresearch.results import (  # noqa: E402
 )
 from autoresearch.standalone import run_standalone_eval  # noqa: E402
 
-FULL_EVAL_SCRIPT_SPEC = importlib.util.spec_from_file_location(
-    "full_eval_cli_module",
-    REPO_ROOT / "tools" / "full_eval.py",
-)
-FULL_EVAL_SCRIPT = importlib.util.module_from_spec(FULL_EVAL_SCRIPT_SPEC)
-assert FULL_EVAL_SCRIPT_SPEC.loader is not None
-FULL_EVAL_SCRIPT_SPEC.loader.exec_module(FULL_EVAL_SCRIPT)
+import eval_skill as EVAL_SKILL_SCRIPT  # noqa: E402
+import full_eval as FULL_EVAL_SCRIPT  # noqa: E402
+
+
+def copilot_result(text: str) -> CopilotRunResult:
+    return CopilotRunResult(
+        final_text=text,
+        tool_names=(),
+        requested_urls=(),
+        attempted_urls=(),
+        approved_urls=(),
+        tool_arg_urls=(),
+        event_urls=(),
+        source_urls=(),
+        read_paths=(),
+        write_paths=(),
+        shell_commands=(),
+        runtime_diagnostics=CopilotRuntimeDiagnostics(
+            last_event_type="session.idle",
+            recent_event_counts=(),
+            assistant_message_received=True,
+            last_assistant_text=text,
+            timeout_kind=None,
+        ),
+    )
 
 
 def make_skill_evaluation(
@@ -212,7 +231,7 @@ def run_sdk_session_with_assertion(
             {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"},
             clear=False,
         ):
-            return await _run_session_once(
+            return await run_session(
                 prompt="research safely",
                 attachments=[],
                 provider_name="byok-openai",
@@ -980,66 +999,16 @@ class AutoresearchTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_run_session_falls_back_to_byok_only_for_auth_failures(self):
-        success = CopilotRunResult(
-            final_text="ok",
-            tool_names=(),
-            requested_urls=(),
-            attempted_urls=(),
-            approved_urls=(),
-            tool_arg_urls=(),
-            event_urls=(),
-            source_urls=(),
-            read_paths=(),
-            write_paths=(),
-            shell_commands=(),
-            runtime_diagnostics=CopilotRuntimeDiagnostics(
-                last_event_type="session.idle",
-                recent_event_counts=(("session.idle", 1),),
-                assistant_message_received=True,
-                last_assistant_text="ok",
-                timeout_kind=None,
-            ),
-        )
+    def test_run_session_keeps_the_requested_provider_when_it_fails(self):
+        client = mock.Mock(start=mock.AsyncMock(side_effect=RuntimeError("401 Not authenticated")))
+        client.stop = mock.AsyncMock()
         with mock.patch.dict(
             "os.environ",
-            {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "gpt-5.4-mini"},
-            clear=False,
+            {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"},
         ), mock.patch(
-            "autoresearch.copilot_sdk._run_session_once",
-            new=mock.AsyncMock(
-                side_effect=[RuntimeError("GitHub-token Copilot auth unavailable: Not authenticated"), success]
-            ),
-        ) as run_once:
-            result = asyncio.run(
-                run_session(
-                    prompt="hello",
-                    attachments=[],
-                    provider_name="github-token",
-                    model=None,
-                    allow_live_research=False,
-                    system_message="system",
-                    timeout=30.0,
-                )
-            )
-        self.assertEqual(result.final_text, "ok")
-        self.assertEqual(run_once.await_count, 2)
-        self.assertEqual(run_once.await_args_list[1].kwargs["provider_name"], "byok-openai")
-
-    def test_run_session_does_not_fall_back_for_timeout_failures(self):
-        with mock.patch.dict(
-            "os.environ",
-            {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "gpt-5.4-mini"},
-            clear=False,
-        ), mock.patch(
-            "autoresearch.copilot_sdk._run_session_once",
-            new=mock.AsyncMock(
-                side_effect=RuntimeError(
-                    "Copilot session timed out after 30.0s of inactivity before reaching completion."
-                )
-            ),
-        ) as run_once:
-            with self.assertRaisesRegex(RuntimeError, "timed out after 30.0s of inactivity"):
+            "autoresearch.copilot_sdk.create_copilot_client", return_value=client
+        ) as create_client:
+            with self.assertRaisesRegex(RuntimeError, "401 Not authenticated"):
                 asyncio.run(
                     run_session(
                         prompt="hello",
@@ -1048,10 +1017,63 @@ class AutoresearchTests(unittest.TestCase):
                         model=None,
                         allow_live_research=False,
                         system_message="system",
-                        timeout=30.0,
                     )
                 )
-        self.assertEqual(run_once.await_count, 1)
+        self.assertEqual(create_client.call_count, 1)
+
+    def test_one_bad_grader_reply_keeps_the_other_cases(self):
+        ctx = load_skill_context(get_skill_config("vgc-practice-journal"))
+        good = json.dumps(
+            {
+                "dimension_scores": [
+                    {"name": name, "score": 2, "rationale": "ok"}
+                    for name in _extract_rubric_dimension_names(ctx.rubric_text)
+                ]
+            }
+        )
+        for bad in ("I cannot grade this.", "[]", "{broken}"):
+            replies = [
+                copilot_result(text) for text in ("answer", bad, "answer", good)
+            ]
+            # A report folder outside the repository must work too.
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "autoresearch.evals.run_session", new=mock.AsyncMock(side_effect=replies)
+            ):
+                evaluation = asyncio.run(
+                    evaluate_skill(
+                        ctx=ctx,
+                        provider_name="github-token",
+                        model=None,
+                        output_dir=Path(tmp),
+                        case_limit=2,
+                    )
+                )
+                self.assertEqual(
+                    [case.evaluation_valid for case in evaluation.cases], [False, True]
+                )
+                self.assertTrue(Path(evaluation.cases[0].response_path).is_file())
+                self.assertIn("JSON", evaluation.grading_errors[0])
+
+    def test_case_limit_must_select_a_case(self):
+        for script in (EVAL_SKILL_SCRIPT, FULL_EVAL_SCRIPT):
+            self.assertEqual(script.parse_args(["--case-limit", "1"]).case_limit, 1)
+            for value in ("0", "-1", "x"):
+                with self.subTest(script=script.__name__, value=value), mock.patch(
+                    "sys.stderr", io.StringIO()
+                ), self.assertRaises(SystemExit):
+                    script.parse_args(["--case-limit", value])
+
+    def test_full_eval_keeps_the_last_report_when_a_skill_name_is_wrong(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "2026-01-01" / "full-eval" / "result.json"
+            report.parent.mkdir(parents=True)
+            report.write_text("earlier")
+            argv = ["full_eval.py", "--date", "2026-01-01", "--report-dir", tmp, "--skills", "vgc-nope"]
+            stderr = io.StringIO()
+            with mock.patch("sys.argv", argv), mock.patch("sys.stderr", stderr):
+                self.assertNotEqual(asyncio.run(FULL_EVAL_SCRIPT.main()), 0)
+            self.assertEqual(report.read_text(), "earlier")
+            self.assertIn("vgc-nope", stderr.getvalue())
 
     def test_run_session_allows_reads_of_its_explicit_external_attachment(self):
         test_case = self
@@ -1091,7 +1113,7 @@ class AutoresearchTests(unittest.TestCase):
                 {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"},
                 clear=False,
             ):
-                result = await _run_session_once(
+                result = await run_session(
                     prompt="inspect attachment",
                     attachments=[{"type": "file", "path": str(attachment)}],
                     provider_name="byok-openai",
