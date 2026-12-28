@@ -634,11 +634,13 @@ def build_all(target_root: Path) -> None:
 
 def compare_directories(expected: Path, actual: Path) -> List[str]:
     differences: List[str] = []
-    comparison = filecmp.dircmp(expected, actual)
+    comparison = filecmp.dircmp(expected, actual, ignore=["__pycache__"])
     for name in comparison.left_only:
         differences.append(f"Missing in repo: {actual / name}")
     for name in comparison.right_only:
         differences.append(f"Unexpected in repo: {actual / name}")
+    for name in comparison.common_funny:
+        differences.append(f"Not the same kind of file: {actual / name}")
     for name in comparison.common_files:
         if not filecmp.cmp(expected / name, actual / name, shallow=False):
             differences.append(f"Changed file: {actual / name}")

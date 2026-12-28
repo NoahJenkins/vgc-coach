@@ -69,6 +69,10 @@ class DevPythonTests(unittest.TestCase):
 
         self.assertEqual(list(self.cache.iterdir()), [])
 
+    def test_unusable_cache_folder_is_reported_without_a_traceback(self):
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.requirements)}):
+            self.assertEqual(self.module.main(), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
