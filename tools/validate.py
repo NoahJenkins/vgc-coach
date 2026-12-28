@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import shlex
 import shutil
 import subprocess
@@ -140,9 +141,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def select_python(scope: str) -> str:
+    """Use this interpreter if it has the packages, else the shared environment."""
+    required = ("yaml",) if scope == "site" else ("yaml", "copilot")
+    if all(importlib.util.find_spec(name) for name in required):
+        return sys.executable
+    import dev_python  # Beside this script, so only importable when it is run.
+
+    return dev_python.environment_python()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    return run_validation_steps(build_validation_steps(args.scope))
+    try:
+        python = select_python(args.scope)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"Could not build the shared Python environment: {exc}", file=sys.stderr)
+        return 2
+    return run_validation_steps(build_validation_steps(args.scope, python_executable=python))
 
 
 if __name__ == "__main__":
