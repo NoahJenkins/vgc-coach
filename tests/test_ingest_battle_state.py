@@ -137,6 +137,20 @@ class BattleStateIngestionTests(unittest.TestCase):
                     self.assertEqual(script.stdout, in_process.stdout)
                     self.assertEqual(script.stderr, in_process.stderr)
 
+    def test_every_script_forwards_its_options(self):
+        for cli_path in ALL_CLI_PATHS:
+            with self.subTest(cli=cli_path), tempfile.TemporaryDirectory() as tmp:
+                output_path = Path(tmp) / "nested" / "canonical.json"
+
+                script = self.run_script(
+                    str(EXAMPLE_PATH), "--output", str(output_path), "--pretty", cli_path=cli_path
+                )
+                in_process = self.run_cli(str(EXAMPLE_PATH), "--pretty", cli_path=cli_path)
+
+                self.assertEqual(script.returncode, 0, script.stderr.decode())
+                self.assertEqual(script.stdout, b"")
+                self.assertEqual(output_path.read_bytes(), in_process.stdout)
+
     def test_schema_is_draft_2020_12_with_stable_identifier(self):
         schema = json.loads(SCHEMA_PATH.read_text())
 
