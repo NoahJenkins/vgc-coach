@@ -33,9 +33,27 @@ class ValidationStep:
     working_directory: Path = Path(".")
 
 
+# Files that take much longer than the rest, split so that they use every core.
+TEST_FILE_PARTS = {"test_ingest_battle_state.py": 4}
+
+
 # Steps in a lane run in order and stop at the first failure. Lanes are
 # independent of each other.
 Lane = tuple[ValidationStep, ...]
+
+
+def build_test_steps(python_executable: str) -> tuple[ValidationStep, ...]:
+    steps = []
+    for path in sorted((REPO_ROOT / "tests").glob("test_*.py")):
+        parts = TEST_FILE_PARTS.get(path.name, 1)
+        if parts == 1:
+            argv = (python_executable, "-m", "unittest", "discover", "-s", "tests", "-p", path.name)
+            steps.append(ValidationStep(f"tests/{path.name}", argv))
+            continue
+        for part in range(1, parts + 1):
+            argv = (python_executable, "tools/run_test_shard.py", path.name, str(part), str(parts))
+            steps.append(ValidationStep(f"tests/{path.name} part {part} of {parts}", argv))
+    return tuple(steps)
 
 
 def build_validation_lanes(
@@ -44,15 +62,8 @@ def build_validation_lanes(
     python_executable: str = sys.executable,
     node_executable: str = "node",
 ) -> tuple[Lane, ...]:
-    test_steps = tuple(
-        ValidationStep(
-            f"tests/{path.name}",
-            (python_executable, "-m", "unittest", "discover", "-s", "tests", "-p", path.name),
-        )
-        for path in sorted((REPO_ROOT / "tests").glob("test_*.py"))
-    )
     core_steps = (
-        *test_steps,
+        *build_test_steps(python_executable),
         ValidationStep(
             "source-registry render check",
             (python_executable, "tools/render_source_registry_docs.py", "check"),

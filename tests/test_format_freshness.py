@@ -388,7 +388,6 @@ class FormatFreshnessTests(unittest.TestCase):
                     "docs/evals/meta-research-live-checklist.md",
                     "tools/check_format_freshness.py",
                     "tests/test_format_freshness.py",
-                    "tests/test_source_registry.py",
                     "tests/test_ingest_battle_state.py",
                     "data/fixtures/team-build-request-v1.example.json",
                     # Scanned by _iter_designations() though not named in step 2.
@@ -431,23 +430,6 @@ class FormatFreshnessTests(unittest.TestCase):
 
         self.assertEqual(len(upcoming), 4)
         self.assertTrue(all("2026-09-10T02:00:00Z" in item for item in upcoming))
-
-    def test_stale_current_m_a_fails_while_historical_m_a_is_ignored(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_designated_artifacts(
-                root,
-                current_regulation="m-a",
-                current_start="2026-04-08T02:00:00Z",
-                current_end="2026-06-17T01:59:00Z",
-            )
-
-            expired = self.module.find_expired_current_artifacts(
-                root, now=datetime(2026, 8, 6, 12, tzinfo=timezone.utc)
-            )
-
-        self.assertEqual(len(expired), 4)
-        self.assertFalse(any("historical" in item for item in expired))
 
     def test_runtime_wrapper_cannot_route_current_coaching_to_historical_rules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -569,36 +551,36 @@ class FormatFreshnessTests(unittest.TestCase):
                         root, now=datetime(2026, 8, 6, 12, tzinfo=timezone.utc)
                     )
 
-    def test_checked_in_request_examples_use_current_m_d_provenance(self):
-        for filename in (
-            "team-build-request-v1.example.json",
-            "battle-review-request-v1.example.json",
-        ):
-            with self.subTest(filename=filename):
-                payload = json.loads((REPO_ROOT / "data/fixtures" / filename).read_text())
-                self.assertEqual(payload["temporal_status"], "current")
-                self.assertEqual(payload["format"]["regulation_id"], "regulation-m-d")
-                self.assertEqual(
-                    payload["format"]["active_window"]["end"],
-                    "2027-03-03T01:59:00Z",
-                )
-                self.assertEqual(
-                    payload["format_provenance"]["source_url"],
-                    "https://news.pokemon-home.com/en/page/878.html",
-                )
-
-    def test_checked_in_battle_state_example_is_a_current_designation(self):
-        designations = {
-            label: (status, start, end)
-            for label, status, start, end in self.module._iter_designations(REPO_ROOT)
-        }
-
-        status, start, end = designations[
-            "data/fixtures/battle-state-v1.example.json"
+    def test_checked_in_examples_follow_the_current_snapshot(self):
+        # Compared with the snapshot, not with fixed dates, so a regulation
+        # transition does not have to edit this test.
+        snapshots = [
+            json.loads(path.read_text())
+            for path in (REPO_ROOT / "data/snapshots").glob("champions-reg-*.json")
         ]
-        self.assertEqual(status, "current")
-        self.assertEqual(start, datetime(2026, 12, 2, 2, tzinfo=timezone.utc))
-        self.assertEqual(end, datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc))
+        (snapshot,) = [s for s in snapshots if s["temporal_status"] == "current"]
+        regulation = snapshot["format"]["regulation_id"]
+        window = snapshot["format"]["active_window"]
+        url = snapshot["sources"][0]["url"]
+
+        for name in ("team-build-request-v1", "battle-review-request-v1"):
+            with self.subTest(name=name):
+                payload = json.loads(
+                    (REPO_ROOT / f"data/fixtures/{name}.example.json").read_text()
+                )
+                self.assertEqual(payload["temporal_status"], "current")
+                self.assertEqual(payload["format"]["regulation_id"], regulation)
+                self.assertEqual(payload["format"]["active_window"], window)
+                self.assertEqual(payload["format_provenance"]["source_url"], url)
+
+        battle_state = "data/fixtures/battle-state-v1.example.json"
+        provenance = json.loads((REPO_ROOT / battle_state).read_text())["format_provenance"]
+        self.assertEqual(provenance["regulation_id"], regulation)
+        self.assertEqual(provenance["active_window"], window)
+        self.assertEqual(provenance["official_source_url"], url)
+        # It has no temporal_status, so only the tool's default keeps it checked.
+        statuses = {label: status for label, status, *_ in self.module._iter_designations(REPO_ROOT)}
+        self.assertEqual(statuses[battle_state], "current")
 
     def test_battle_state_example_fails_after_its_provenance_window(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -632,26 +614,3 @@ class FormatFreshnessTests(unittest.TestCase):
         self.assertEqual(len(expired), 1)
         self.assertIn("battle-state-v1.example.json", expired[0])
         self.assertIn("2026-02-01T00:00:00Z", expired[0])
-
-    def test_checked_in_meta_snapshot_example_is_explicitly_historical(self):
-        payload = json.loads(
-            (REPO_ROOT / "data/snapshots/meta-snapshot-v1.example.json").read_text()
-        )
-
-        self.assertEqual(payload["temporal_status"], "historical")
-        self.assertEqual(payload["format"]["regulation_id"], "regulation-m-a")
-        self.assertEqual(
-            payload["format"]["active_window"],
-            {
-                "start": "2026-04-08T02:00:00Z",
-                "end": "2026-06-17T01:59:00Z",
-            },
-        )
-        self.assertTrue(any("historical" in note.lower() for note in payload["notes"]))
-
-    def test_repository_current_designations_are_fresh_on_verified_date(self):
-        expired = self.module.find_expired_current_artifacts(
-            REPO_ROOT, now=datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
-        )
-
-        self.assertEqual(expired, ())

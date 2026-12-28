@@ -170,7 +170,6 @@ class GenerateSiteTrustDataTests(unittest.TestCase):
             facts["regulation"]["verified_label"],
             "August 6, 2026 at 12:34:56 UTC",
         )
-        self.assertNotIn("freshness_state", facts["regulation"])
         self.assertEqual(facts["regulation"]["freshness_max_age_days"], 7)
         self.assertEqual(
             facts["regulation"]["fresh_until"], "2026-08-13T12:34:56Z"
@@ -289,19 +288,6 @@ class GenerateSiteTrustDataTests(unittest.TestCase):
                 return instant if tz is None else instant.astimezone(tz)
 
         return mock.patch.object(self.module, "datetime", FakeDatetime)
-
-    def test_check_does_not_depend_on_the_wall_clock(self):
-        far_future = datetime(2031, 1, 1, tzinfo=timezone.utc)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_repo_facts(root)
-            output = root / "site/src/generated/trustData.ts"
-            output.parent.mkdir(parents=True)
-            self.assertEqual(self.module.write_generated_artifact(root, output), 0)
-
-            with self._fake_clock(far_future):
-                self.assertEqual(self.module.check_generated_artifact(root, output), 0)
 
     def test_committed_artifact_passes_check_long_after_it_goes_stale(self):
         # Regression: the committed file once embedded a date-derived

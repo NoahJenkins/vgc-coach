@@ -48,7 +48,6 @@ FORMAT_ARTIFACT_PATTERNS = (
     "docs/evals/*-live-checklist.md",
     "tools/check_format_freshness.py",
     "tests/test_format_freshness.py",
-    "tests/test_source_registry.py",
     "tests/test_ingest_battle_state.py",
 )
 

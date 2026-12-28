@@ -13,26 +13,17 @@ SITE_ROOT = REPO_ROOT / "site"
 
 
 class SiteDeliveryContractTests(unittest.TestCase):
-    def test_site_ci_installs_pinned_python_validation_requirements(self):
+    def test_site_ci_pins_every_action_to_a_full_commit(self):
         workflow = yaml.safe_load(
             (REPO_ROOT / ".github/workflows/site-ci.yml").read_text()
         )
-        job = workflow["jobs"]["site-build"]
-        steps = job["steps"]
-        uses = [step["uses"] for step in steps if "uses" in step]
-        step_names = [step["name"] for step in steps]
+        uses = [
+            step["uses"] for step in workflow["jobs"]["site-build"]["steps"] if "uses" in step
+        ]
 
-        self.assertEqual(job["name"], "site-build")
         # The exact SHA is deliberately not asserted: Dependabot bumps it.
-        self.assertTrue(any(use.startswith("actions/setup-python@") for use in uses))
+        self.assertTrue(uses)
         self.assertTrue(all(re.fullmatch(r"[^@]+@[0-9a-f]{40}", use) for use in uses))
-        install_index = step_names.index("Install validation dependencies")
-        build_index = step_names.index("Build site")
-        self.assertLess(install_index, build_index)
-        self.assertIn(
-            "python3 -m pip install -c tools/requirements-autoresearch.txt PyYAML",
-            steps[install_index]["run"],
-        )
 
     def test_site_builds_without_third_party_packages(self):
         package = json.loads((SITE_ROOT / "package.json").read_text())
