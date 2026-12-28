@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tools.regulation_watch import current_official_source, current_snapshot  # noqa: E402
 from tools.render_source_registry_docs import (  # noqa: E402
     MINIMUM_STACK_ROLE_MAP,
     load_registry,
@@ -23,22 +24,6 @@ from tools.render_source_registry_docs import (  # noqa: E402
 
 DEFAULT_OUTPUT = REPO_ROOT / "site/src/generated/trustData.ts"
 REGISTRY_PATH = Path("docs/skills/shared/references/live-source-registry.yaml")
-SNAPSHOTS_ROOT = Path("data/snapshots")
-
-
-def _current_snapshot(repo_root: Path) -> dict[str, Any]:
-    current: list[dict[str, Any]] = []
-    for path in sorted((repo_root / SNAPSHOTS_ROOT).glob("*.json")):
-        loaded = json.loads(path.read_text())
-        if isinstance(loaded, dict) and loaded.get("temporal_status") == "current":
-            loaded["_path"] = path.relative_to(repo_root).as_posix()
-            current.append(loaded)
-    if len(current) != 1:
-        raise ValueError(
-            "Site trust data requires exactly one current regulation snapshot; "
-            f"found {len(current)}."
-        )
-    return current[0]
 
 
 def _parse_rfc3339_utc(value: Any, *, label: str) -> datetime:
@@ -73,7 +58,7 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     # `check` compares the committed file byte-for-byte in required CI. The site
     # derives fresh/stale in the browser from `fresh_until`.
     registry = load_registry(repo_root / REGISTRY_PATH)
-    snapshot = _current_snapshot(repo_root)
+    _, snapshot = current_snapshot(repo_root)
     snapshot_format = snapshot.get("format")
     if not isinstance(snapshot_format, dict):
         raise ValueError("Current regulation snapshot is missing its format mapping.")
@@ -83,23 +68,14 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
     sources = registry["sources"]
     required_sources: list[dict[str, str]] = []
-    required_role_counts: dict[str, int] = {}
-    for stack_key, role in MINIMUM_STACK_ROLE_MAP.items():
+    for role in MINIMUM_STACK_ROLE_MAP.values():
         role_sources = [
             source
             for source in sources
             if source["role"] == role and source["required_for_minimum_stack"]
         ]
-        required_count = registry["minimum_stack"][stack_key]
-        if len(role_sources) < required_count:
-            raise ValueError(
-                f"minimum_stack.{stack_key} requires {required_count} sources, "
-                f"but only {len(role_sources)} required {role} sources are configured"
-            )
-        required_role_counts[role] = len(role_sources)
         required_sources.extend(
             {
-                "id": source["id"],
                 "name": source["display_name"],
                 "role": source["role"],
                 "url": source["canonical_url"],
@@ -107,18 +83,7 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             for source in role_sources
         )
 
-    current_official_sources = [
-        source
-        for source in sources
-        if source["role"] == "official_regulation"
-        and source["temporal_status"] == "current"
-    ]
-    if len(current_official_sources) != 1:
-        raise ValueError(
-            "Site trust data requires exactly one current official registry source; "
-            f"found {len(current_official_sources)}."
-        )
-    registry_official = current_official_sources[0]
+    registry_official = current_official_source(registry)
 
     snapshot_sources = snapshot.get("sources")
     if not isinstance(snapshot_sources, list) or len(snapshot_sources) != 1:
@@ -155,14 +120,11 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f"{label} does not match the current official registry entry."
             )
 
-    verified_at = official_source.get("fetched_at") or snapshot.get("generated_at")
+    verified_at = official_source.get("fetched_at")
     verified_instant = _parse_rfc3339_utc(
         verified_at, label="snapshot verification timestamp"
     )
-    freshness = registry_official.get("freshness")
-    if not isinstance(freshness, dict):
-        raise ValueError("Current official registry source is missing freshness policy.")
-    max_age_days = freshness.get("max_age_days")
+    max_age_days = registry_official["freshness"]["max_age_days"]
     if (
         isinstance(max_age_days, bool)
         or not isinstance(max_age_days, int)
@@ -179,15 +141,7 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
     return {
         "version": (repo_root / "VERSION").read_text().strip(),
-        "generated_from": [
-            REGISTRY_PATH.as_posix(),
-            snapshot["_path"],
-            "data/fixtures/evals/*/case-*.md",
-            "data/rubrics/*-rubric.md",
-            "VERSION",
-        ],
         "regulation": {
-            "id": snapshot_format["regulation_id"],
             "name": official_source.get("label", snapshot_format["regulation_id"]),
             "source_url": official_source["url"],
             "starts_at": active_window["start"],
@@ -197,7 +151,6 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "verified_on": snapshot["verified_on"],
             "verified_at": verified_at,
             "verified_label": _utc_label(verified_at, include_seconds=True),
-            "freshness_max_age_days": max_age_days,
             "fresh_until": _utc_timestamp(fresh_until),
             "fresh_label": "Source snapshot fresh",
             "stale_label": "Source snapshot stale",
@@ -213,15 +166,12 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         "evaluation": {
             "fixture_count": len(eval_paths),
             "rubric_count": len(rubric_paths),
-            "skill_count": len({path.parent.name for path in eval_paths}),
             "scope_note": (
                 "These are committed structural test assets, not a claim that "
                 "every case was freshly run against a live model."
             ),
         },
         "source_stack": {
-            "status": "configured",
-            "required_role_counts": required_role_counts,
             "required_sources": required_sources,
             "scope_note": (
                 "The repository defines the minimum source roles. Live pages "
@@ -230,7 +180,6 @@ def collect_trust_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         },
         "calculation_boundary": {
             "exact": ["damage", "KO", "survival"],
-            "assumption_framed": ["speed"],
             "scope_note": (
                 "Exact damage-family results require complete inputs and the "
                 "local browser helper."

@@ -55,9 +55,6 @@ def write_repo_facts(root: Path) -> None:
             "source_kind": "official" if role == "official_regulation" else "community",
             "canonical_url": url,
             "priority": priority,
-            "allowed_claim_types": [
-                "legality" if role == "official_regulation" else "current_snapshot"
-            ],
             "required_for_minimum_stack": True,
             "freshness": {
                 "max_age_days": 7,
@@ -160,8 +157,6 @@ class GenerateSiteTrustDataTests(unittest.TestCase):
         self.assertEqual(facts["version"], "0.2.0")
         self.assertEqual(facts["evaluation"]["fixture_count"], 3)
         self.assertEqual(facts["evaluation"]["rubric_count"], 1)
-        self.assertEqual(facts["evaluation"]["skill_count"], 2)
-        self.assertEqual(facts["regulation"]["id"], "regulation-test")
         self.assertEqual(facts["regulation"]["verified_on"], "2026-08-06")
         self.assertEqual(
             facts["regulation"]["verified_at"], "2026-08-06T12:34:56Z"
@@ -170,7 +165,6 @@ class GenerateSiteTrustDataTests(unittest.TestCase):
             facts["regulation"]["verified_label"],
             "August 6, 2026 at 12:34:56 UTC",
         )
-        self.assertEqual(facts["regulation"]["freshness_max_age_days"], 7)
         self.assertEqual(
             facts["regulation"]["fresh_until"], "2026-08-13T12:34:56Z"
         )
@@ -178,13 +172,9 @@ class GenerateSiteTrustDataTests(unittest.TestCase):
             facts["regulation"]["fresh_label"], "Source snapshot fresh"
         )
         self.assertEqual(len(facts["source_stack"]["required_sources"]), 3)
-        self.assertEqual(facts["source_stack"]["status"], "configured")
         self.assertEqual(
             facts["calculation_boundary"]["exact"],
             ["damage", "KO", "survival"],
-        )
-        self.assertEqual(
-            facts["calculation_boundary"]["assumption_framed"], ["speed"]
         )
 
     def test_requires_one_unambiguous_current_regulation_snapshot(self):
@@ -251,21 +241,6 @@ class GenerateSiteTrustDataTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(ValueError, "does not match"):
                     self.module.collect_trust_facts(root)
-
-    def test_uses_snapshot_generated_at_when_source_fetch_time_is_absent(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_repo_facts(root)
-            snapshot_path = root / "data/snapshots/reg-test.json"
-            snapshot = json.loads(snapshot_path.read_text())
-            del snapshot["sources"][0]["fetched_at"]
-            snapshot_path.write_text(json.dumps(snapshot))
-
-            facts = self.module.collect_trust_facts(root)
-
-        self.assertEqual(
-            facts["regulation"]["verified_at"], "2026-08-06T12:00:00Z"
-        )
 
     def test_check_detects_committed_artifact_drift(self):
         with tempfile.TemporaryDirectory() as tmp:

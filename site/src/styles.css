@@ -67,10 +67,6 @@
   --console-line: color-mix(in oklch, var(--steel) 32%, var(--line));
   --console-panel: color-mix(in oklch, white 72%, var(--bg-strong));
   --console-track: color-mix(in oklch, var(--steel-soft) 45%, transparent);
-  --spotlight-bg:
-    linear-gradient(160deg, oklch(96% 0.05 88), oklch(93% 0.05 42)),
-    color-mix(in oklch, white 70%, transparent);
-  --inline-code-bg: oklch(92% 0.03 48);
   --skill-emphasis: oklch(42% 0.08 38);
   --timeline-example-bg: oklch(95% 0.025 55);
   --timeline-marker-bg: oklch(90% 0.07 50);
@@ -96,7 +92,6 @@
   --radius: 1.6rem;
   --display-font: "Sora", "Manrope", sans-serif;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --header-offset: clamp(0.65rem, 1.8vw, 1rem);
   --anchor-offset: 9.5rem;
 }
@@ -148,10 +143,6 @@
   --console-line: color-mix(in oklch, var(--steel) 34%, var(--line));
   --console-panel: color-mix(in oklch, oklch(25% 0.012 42) 88%, var(--bg-strong));
   --console-track: color-mix(in oklch, var(--steel) 26%, transparent);
-  --spotlight-bg:
-    linear-gradient(160deg, oklch(26% 0.016 52), oklch(23% 0.014 34)),
-    color-mix(in oklch, oklch(22% 0.012 40) 84%, transparent);
-  --inline-code-bg: oklch(28% 0.016 48);
   --skill-emphasis: oklch(82% 0.095 66);
   --timeline-example-bg: oklch(24% 0.014 46);
   --timeline-marker-bg: oklch(36% 0.055 54);
@@ -190,7 +181,6 @@ body {
   min-height: 100vh;
   background: var(--body-bg);
   background-size: 84px 84px, 84px 84px, auto;
-  color: var(--ink);
 }
 
 ::selection {
@@ -203,20 +193,12 @@ a {
   text-decoration: none;
 }
 
-button,
-input,
-textarea,
-select {
+button {
   font: inherit;
 }
 
-code,
 pre {
   font-family: "SFMono-Regular", "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
-}
-
-#root {
-  min-height: 100vh;
 }
 
 .page-shell {
@@ -260,8 +242,7 @@ pre {
 
 .site-header,
 .site-footer,
-.section,
-.hero {
+.section {
   position: relative;
   z-index: 1;
 }
@@ -408,7 +389,6 @@ pre {
   font-family: var(--display-font);
   font-size: 1.1rem;
   font-weight: 700;
-  letter-spacing: 0;
 }
 
 .brand-copy span:last-child {
@@ -453,7 +433,7 @@ pre {
   background: var(--nav-hover-bg);
 }
 
-:root[data-theme="dark"] .site-nav a {
+:where(:root[data-theme="dark"]) .site-nav a {
   color: oklch(82% 0.014 70);
 }
 
@@ -467,17 +447,13 @@ pre {
   scroll-margin-top: var(--anchor-offset);
 }
 
-.hero.section {
-  padding-bottom: 1rem;
-}
-
 .hero {
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(420px, 1.05fr);
   gap: clamp(1.4rem, 4vw, 3.4rem);
   align-items: center;
   min-height: 32rem;
-  padding-top: clamp(0.4rem, 1vw, 1rem);
+  padding-block: clamp(0.4rem, 1vw, 1rem) 1rem;
 }
 
 .hero-copy {
@@ -516,7 +492,6 @@ pre {
   font-family: var(--display-font);
   font-size: 5.15rem;
   line-height: 1.05;
-  letter-spacing: 0;
   margin: 0.6rem 0 1rem;
   max-width: 11ch;
   font-weight: 800;
@@ -530,13 +505,10 @@ pre {
 }
 
 .hero-intro,
+.section-intro,
 .split-copy p,
-.runtime-card p,
-.support-card p,
-.system-card p,
 .footer-copy,
-.spotlight-copy,
-.info-card p {
+:where(.runtime-card, .support-card, .system-card, .info-card) p {
   color: var(--ink-soft);
   line-height: 1.7;
   font-size: 1.06rem;
@@ -617,7 +589,6 @@ pre {
 
 .header-repo-link {
   border-color: var(--button-subtle-hover-line);
-  font-weight: 700;
 }
 
 .header-menu-toggle {
@@ -632,7 +603,6 @@ pre {
 }
 
 .header-menu-toggle-icon span {
-  display: block;
   inline-size: 1rem;
   block-size: 2px;
   border-radius: 999px;
@@ -651,7 +621,6 @@ pre {
   display: flex;
   align-items: center;
   gap: 0.8rem;
-  color: var(--ink);
 }
 
 .hero-bullets li::before {
@@ -756,10 +725,8 @@ pre {
 }
 
 .tournament-bracket {
-  display: block;
   inline-size: 100%;
   max-inline-size: 100%;
-  block-size: auto;
   color: var(--console-line);
   overflow: visible;
 }
@@ -770,7 +737,6 @@ pre {
   stroke: color-mix(in oklch, var(--ink-soft) 62%, var(--console-line));
   stroke-width: 2;
   stroke-linecap: square;
-  stroke-linejoin: miter;
 }
 
 .bracket-entries circle,
@@ -799,7 +765,6 @@ pre {
   fill: none;
   stroke-width: 4.5;
   stroke-linecap: square;
-  stroke-linejoin: miter;
 }
 
 .route-primary {
@@ -861,7 +826,6 @@ pre {
 }
 
 .signal-tile strong {
-  color: var(--ink);
   font-size: 0.94rem;
   line-height: 1.2;
 }
@@ -891,7 +855,6 @@ pre {
   border: 1px solid var(--console-line);
   border-radius: 0.7rem;
   background: color-mix(in oklch, var(--accent-2) 20%, var(--console-panel));
-  color: var(--ink);
   font-size: 0.72rem;
   font-weight: 900;
 }
@@ -899,7 +862,6 @@ pre {
 .evidence-row strong {
   display: block;
   margin-bottom: 0.12rem;
-  color: var(--ink);
 }
 
 .evidence-row p {
@@ -920,11 +882,6 @@ pre {
   border-radius: var(--radius);
   background: var(--card-bg);
   box-shadow: var(--shadow);
-}
-
-.spotlight-card {
-  padding: 1.4rem;
-  background: var(--spotlight-bg);
 }
 
 .trust-list {
@@ -973,10 +930,6 @@ pre {
 .section-intro {
   max-width: 65ch;
   margin: 0.45rem 0 0;
-  color: var(--ink-soft);
-  font-size: 1.06rem;
-  line-height: 1.7;
-  text-wrap: pretty;
 }
 
 .split-section {
@@ -991,13 +944,6 @@ pre {
   gap: 0.9rem;
 }
 
-.split-copy code,
-.info-card code {
-  padding: 0.15rem 0.35rem;
-  border-radius: 0.5rem;
-  background: var(--inline-code-bg);
-}
-
 .skill-grid,
 .support-grid,
 .principles-grid {
@@ -1008,11 +954,6 @@ pre {
 .skill-grid {
   grid-template-columns: repeat(12, minmax(0, 1fr));
   align-items: stretch;
-}
-
-.support-grid,
-.principles-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .skill-card,
@@ -1060,9 +1001,7 @@ pre {
   font-size: 1.1rem;
 }
 
-.skill-card p,
-.support-card p,
-.principle-card p {
+:where(.skill-card, .support-card, .principle-card) p {
   margin: 0 0 1rem;
   color: var(--ink-soft);
   line-height: 1.6;
@@ -1143,9 +1082,7 @@ pre {
 }
 
 .example-tab strong {
-  color: inherit;
   font-family: var(--display-font);
-  font-size: 1rem;
 }
 
 .example-tab small {
@@ -1568,8 +1505,10 @@ pre {
   font-weight: 800;
 }
 
-.timeline-copy pre {
-  margin: 0.9rem 0 0;
+.install-card pre {
+  flex: 1;
+  margin: 0;
+  font-size: 0.775rem;
   max-width: 100%;
   padding: 1rem;
   border-radius: 1rem;
@@ -1579,7 +1518,6 @@ pre {
   line-height: 1.5;
 }
 
-.timeline-copy pre:focus-visible,
 .install-card pre:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
@@ -1604,12 +1542,6 @@ pre {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-soft);
-}
-
-.install-card pre {
-  flex: 1;
-  margin-top: 0;
-  font-size: 0.775rem;
 }
 
 .support-grid {
@@ -1663,7 +1595,6 @@ pre {
   font-family: var(--display-font);
   font-size: 1.2rem;
   font-weight: 700;
-  letter-spacing: 0;
   margin: 0 0 0.35rem;
 }
 
@@ -1792,10 +1723,7 @@ pre {
   }
 
   .header-actions {
-    width: auto;
-    justify-self: end;
     align-self: start;
-    display: flex;
     gap: 0.65rem;
   }
 
@@ -1827,7 +1755,7 @@ pre {
     border-radius: 1.35rem;
     background: var(--mobile-nav-bg);
     box-shadow:
-      inset 0 1px 0 var(--mobile-link-shadow),
+      inset var(--mobile-link-shadow),
       var(--mobile-nav-shadow);
   }
 
@@ -1847,7 +1775,6 @@ pre {
 
   .site-nav a:hover,
   .site-nav a:focus-visible {
-    color: var(--ink);
     border-color: var(--button-subtle-hover-line);
     background: var(--button-subtle-hover-bg);
   }
@@ -1860,10 +1787,6 @@ pre {
     display: none;
   }
 
-  .brand {
-    align-items: center;
-  }
-
   .brand-copy strong {
     font-size: 1rem;
   }
@@ -1873,13 +1796,11 @@ pre {
   }
 
   .hero {
-    min-height: auto;
     padding-top: 0.1rem;
   }
 
   .hero h1 {
     font-size: 2.55rem;
-    line-height: 1.05;
   }
 
   .hero-intro {
@@ -1912,7 +1833,6 @@ pre {
   .section-heading h2,
   .cta-card h2 {
     font-size: 2.2rem;
-    line-height: 1.05;
   }
 
   .hero h1,
@@ -1992,7 +1912,6 @@ pre {
   }
 
   .example-brief,
-  .prompt-block,
   .output-sheet,
   .example-caveat,
   .ledger-row > .source-stack-list + p {
@@ -2013,7 +1932,6 @@ pre {
     block-size: 2.6rem;
   }
 
-  .timeline-copy pre,
   .install-card pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
