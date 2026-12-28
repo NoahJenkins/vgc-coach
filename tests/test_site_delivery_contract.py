@@ -30,7 +30,7 @@ class SiteDeliveryContractTests(unittest.TestCase):
         build_index = step_names.index("Build site")
         self.assertLess(install_index, build_index)
         self.assertIn(
-            "python3 -m pip install -r tools/requirements-autoresearch.txt",
+            "python3 -m pip install -c tools/requirements-autoresearch.txt PyYAML",
             steps[install_index]["run"],
         )
 

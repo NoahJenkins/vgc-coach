@@ -26,12 +26,12 @@ For larger direction changes, open an issue or discussion first so the repo cont
 
 ## Local Development Setup
 
-Use an isolated virtual environment and the repository-owned pinned requirements:
+No setup is needed. `python3 tools/validate.py` uses the current interpreter if it has the pinned packages. If not, it builds one environment in `~/.cache/vgc-coach/`, which every checkout and worktree then shares. Do not create an environment for each checkout.
+
+To run something else with the same packages, such as one test module or a local eval:
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install -r tools/requirements-autoresearch.txt
+python3 tools/dev_python.py -m unittest tests.test_validate
 ```
 
 The production site has no third-party packages. Build and preview it with Node 24 or newer:

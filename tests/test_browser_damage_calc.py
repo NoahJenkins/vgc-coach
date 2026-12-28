@@ -273,18 +273,16 @@ class BrowserDamageCalcTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             pid_file = pathlib.Path(tmp) / "child.pid"
-            child_code = (
-                "import os, signal, sys, time; "
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                "open(sys.argv[1], 'w').write(str(os.getpid())); "
-                "time.sleep(30)"
+            # Shell, not Python: the pid file must exist before the 0.5 s timeout,
+            # and two interpreters can take longer than that to start on a busy
+            # machine. An ignored SIGTERM stays ignored across exec.
+            executable = pathlib.Path(tmp) / "agent-browser"
+            executable.write_text(
+                "#!/bin/sh\n"
+                "/bin/sh -c 'trap \"\" TERM; echo $$ > \"$1\"; exec /bin/sleep 30' child \"$2\" &\n"
+                "exec /bin/sleep 30\n"
             )
-            body = (
-                "import subprocess, sys, time\n"
-                f"subprocess.Popen([sys.executable, '-c', {child_code!r}, sys.argv[-1]])\n"
-                "time.sleep(30)\n"
-            )
-            self.fake_agent_browser(tmp, body)
+            executable.chmod(0o755)
             try:
                 with mock.patch.dict(os.environ, {"PATH": tmp}), mock.patch.object(
                     self.module, "AGENT_BROWSER_TIMEOUT_SECONDS", 0.5

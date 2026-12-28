@@ -61,7 +61,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install watch dependencies
-        run: python3 -m pip install -r tools/requirements-autoresearch.txt
+        # The pinned version comes from the constraints file. This job never
+        # imports the Copilot SDK, which is most of a full install.
+        run: python3 -m pip install -c tools/requirements-autoresearch.txt PyYAML
 
       - name: Check the official regulation feed
         id: check
