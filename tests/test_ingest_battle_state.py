@@ -698,6 +698,9 @@ class BattleStateIngestionTests(unittest.TestCase):
             "pattern"
         ]
         date_pattern = schema["$defs"]["rfc3339DateTime"]["pattern"]
+        for pattern in (*anchored_patterns, reveal_pattern, date_pattern):
+            # RegExp would turn any other type into a pattern.
+            self.assertIsInstance(pattern, str)
 
         cases = [
             *((pattern, "regulation-m-b", True) for pattern in anchored_patterns),
