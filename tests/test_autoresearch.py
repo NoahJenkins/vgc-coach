@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import datetime as dt
 import importlib.metadata
 import io
@@ -38,7 +37,6 @@ from autoresearch.context import (  # noqa: E402
     load_skill_context,
 )
 from autoresearch.evals import (  # noqa: E402
-    _build_research_trace,
     _extract_rubric_dimension_names,
     _normalize_evaluation_payload,
     evaluate_skill,
@@ -48,7 +46,6 @@ from autoresearch.results import (  # noqa: E402
     CaseEvaluation,
     DimensionScore,
     FullEvalResult,
-    ResearchTrace,
     SkillEvaluation,
     SCORE_DIMENSION_MAX,
     StandaloneEvalResult,
@@ -62,13 +59,8 @@ import full_eval as FULL_EVAL_SCRIPT  # noqa: E402
 def copilot_result(text: str) -> CopilotRunResult:
     return CopilotRunResult(
         final_text=text,
-        tool_names=(),
-        requested_urls=(),
-        attempted_urls=(),
-        approved_urls=(),
-        tool_arg_urls=(),
-        event_urls=(),
-        source_urls=(),
+        tool_names=("view", "view"),
+        requested_urls=("https://example.com/meta",),
         read_paths=(),
         write_paths=(),
         shell_commands=(),
@@ -94,29 +86,8 @@ def make_skill_evaluation(
         matched_fail_triggers=(),
         summary=summary,
         recommended_smallest_fix="none",
-        source_urls=(),
         response_path="response.md",
         evaluation_path="evaluation.json",
-        research_trace=ResearchTrace(
-            expectation="repo_only",
-            live_research_expected=False,
-            requested_urls=(),
-            attempted_urls=(),
-            approved_urls=(),
-            tool_arg_urls=(),
-            event_urls=(),
-            successful_source_urls=(),
-            tool_names=(),
-            read_paths=("skills/vgc-team-builder/SKILL.md",),
-            shell_commands=(),
-            evidence_valid=True,
-            verification_state="verified",
-            evidence_source="none",
-            url_resolution_detail="Local-only verification was sufficient.",
-            summary="test trace",
-        ),
-        verification_state="verified",
-        evidence_valid=True,
     )
     return SkillEvaluation(
         skill=skill,
@@ -125,7 +96,6 @@ def make_skill_evaluation(
         failure_categories=(),
         matched_fail_triggers=(),
         summary=summary,
-        research_trace_summary="test trace",
     )
 
 
@@ -134,11 +104,6 @@ def make_event(type_name: str, *, content: str | None = None):
     if content is not None:
         data.content = content
     return SimpleNamespace(type=SimpleNamespace(value=type_name), data=data)
-
-
-def make_run_result(**fields: tuple[str, ...]) -> CopilotRunResult:
-    empty = {field.name: () for field in dataclasses.fields(CopilotRunResult)}
-    return CopilotRunResult(**{**empty, "final_text": "", **fields})
 
 
 class FakeSession:
@@ -487,51 +452,6 @@ class AutoresearchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "empty Request block"):
                 load_case_file(path)
 
-    def test_load_case_file_parses_research_expectation_override(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "case-with-research.md"
-            path.write_text(
-                "\n".join(
-                    [
-                        "# Case",
-                        "",
-                        "Research expectation: repo_only",
-                        "",
-                        "Request: summarize this fixture",
-                        "",
-                        "Checks:",
-                        "- one",
-                    ]
-                )
-            )
-            case = load_case_file(path)
-            self.assertEqual(case.research_expectation, "repo_only")
-
-    def test_conditional_fixture_metadata_marks_current_cases_and_preserves_structural_cases(self):
-        expected_expectations = {
-            "vgc-meta-research": "live_required",
-            "vgc-calcs-assistant": "repo_only",
-            "vgc-team-builder": "live_required",
-            "vgc-team-audit": "repo_only",
-            "vgc-lead-planner": "repo_only",
-            "vgc-opponent-scout": "live_required",
-        }
-        # Current-format cases inside otherwise structural suites opt in explicitly.
-        live_required_exceptions = {
-            ("vgc-team-audit", "case-04"),
-        }
-        for skill_name, expected_expectation in expected_expectations.items():
-            with self.subTest(skill=skill_name):
-                context = load_skill_context(get_skill_config(skill_name))
-                self.assertTrue(context.cases)
-                for case in context.cases:
-                    expected = (
-                        "live_required"
-                        if (skill_name, case.name) in live_required_exceptions
-                        else expected_expectation
-                    )
-                    self.assertEqual(case.research_expectation, expected, case.name)
-
     def test_team_builder_battle_ready_contract_requires_playbook_section(self):
         ctx = load_skill_context(get_skill_config("vgc-team-builder"))
         self.assertIn("10. `Playbook`", ctx.skill_text)
@@ -700,7 +620,6 @@ class AutoresearchTests(unittest.TestCase):
             self.assertEqual(status_payload["status"], "partial")
             self.assertEqual(payload["failed_skills"], ["vgc-team-audit"])
             self.assertEqual(payload["score_scale"]["allowed_values"], [0, 1, 2])
-            self.assertIn("vgc-team-builder", payload["research_trace_summary"])
             self.assertIsNone(payload["evaluation_valid"])
 
     def test_compute_hard_cap_timeout_uses_repo_default_formula(self):
@@ -956,6 +875,16 @@ class AutoresearchTests(unittest.TestCase):
                     [case.evaluation_valid for case in evaluation.cases], [False, True]
                 )
                 self.assertTrue(Path(evaluation.cases[0].response_path).is_file())
+                trace = json.loads((Path(tmp) / "case-01" / "research-trace.json").read_text())
+                self.assertEqual(
+                    trace,
+                    {
+                        "tool_names": ["view"],
+                        "requested_urls": ["https://example.com/meta"],
+                        "read_paths": [],
+                        "shell_commands": [],
+                    },
+                )
                 self.assertIn("JSON", evaluation.grading_errors[0])
 
     def test_case_limit_must_select_a_case(self):
@@ -1288,12 +1217,9 @@ class AutoresearchTests(unittest.TestCase):
             )
         self.assertEqual(result.kind, "reject")
         self.assertEqual(recorder.requested_urls, [public_url])
-        self.assertEqual(recorder.approved_urls, [])
-        self.assertEqual(recorder.attempted_urls, [])
-        self.assertEqual(recorder.source_urls, [])
         resolver.assert_not_called()
 
-    def test_live_research_session_excludes_unmediated_web_tools_and_rejects_urls(self):
+    def test_session_excludes_unmediated_web_tools_and_rejects_urls(self):
         def assert_boundary(options) -> None:
             self.assertIn("web_fetch", options.get("excluded_tools", ()))
             decision = options["on_permission_request"](
@@ -1303,7 +1229,7 @@ class AutoresearchTests(unittest.TestCase):
             self.assertEqual(decision.kind, "reject")
 
         result = run_sdk_session_with_assertion(assert_boundary)
-        self.assertEqual(result.source_urls, ())
+        self.assertEqual(result.requested_urls, ("https://public.example/start",))
 
     def test_permission_handler_rejects_unsafe_web_destinations(self):
         denied_urls = (
@@ -1323,131 +1249,8 @@ class AutoresearchTests(unittest.TestCase):
         )
         for url in denied_urls:
             with self.subTest(url=url):
-                result, recorder = invoke_permission_handler(permission_request("url", url=url))
+                result, _ = invoke_permission_handler(permission_request("url", url=url))
                 self.assertEqual(result.kind, "reject")
-                self.assertEqual(recorder.approved_urls, [])
-
-    def test_session_recorder_keeps_web_tool_args_out_of_successful_evidence(self):
-        async def run() -> None:
-            recorder = SessionRecorder()
-            decision = await recorder.on_pre_tool_use(
-                {
-                    "toolName": "web_fetch",
-                    "toolArgs": {"url": "https://example.com/meta"},
-                },
-                {},
-            )
-            self.assertIsNone(decision)
-            self.assertEqual(tuple(sorted(set(recorder.tool_arg_urls))), ("https://example.com/meta",))
-            self.assertEqual(tuple(sorted(set(recorder.attempted_urls))), ("https://example.com/meta",))
-            self.assertEqual(tuple(recorder.source_urls), ())
-
-        asyncio.run(run())
-
-    def test_session_recorder_dedupes_nested_urls_from_tool_args(self):
-        async def run() -> None:
-            recorder = SessionRecorder()
-            await recorder.on_pre_tool_use(
-                {
-                    "toolName": "view",
-                    "toolArgs": {
-                        "targets": [
-                            {"url": "https://example.com/a"},
-                            {"details": "backup https://example.com/b and https://example.com/a"},
-                        ]
-                    },
-                },
-                {},
-            )
-            self.assertEqual(
-                tuple(sorted(set(recorder.tool_arg_urls))),
-                ("https://example.com/a", "https://example.com/b"),
-            )
-
-        asyncio.run(run())
-
-    def test_session_recorder_extracts_urls_from_tool_execution_events(self):
-        recorder = SessionRecorder()
-        recorder.on_event(
-            SimpleNamespace(
-                type=SimpleNamespace(value="tool.execution_complete"),
-                data=SimpleNamespace(
-                    toolName="view",
-                    result={"source": {"url": "https://example.com/report"}},
-                ),
-            )
-        )
-        self.assertEqual(tuple(sorted(set(recorder.event_urls))), ("https://example.com/report",))
-        self.assertEqual(tuple(sorted(set(recorder.source_urls))), ("https://example.com/report",))
-
-    def test_session_recorder_rejects_failed_web_completion_as_successful_evidence(self):
-        recorder = SessionRecorder()
-        recorder.on_event(
-            SimpleNamespace(
-                type=SimpleNamespace(value="tool.execution_complete"),
-                data=SimpleNamespace(
-                    toolName="web_fetch",
-                    success=False,
-                    result={"error": "request failed for https://example.com/meta"},
-                ),
-            )
-        )
-        self.assertEqual(tuple(sorted(set(recorder.event_urls))), ("https://example.com/meta",))
-        self.assertEqual(tuple(recorder.source_urls), ())
-
-    def test_session_recorder_rejects_non_web_result_urls_as_successful_evidence(self):
-        recorder = SessionRecorder()
-        recorder.on_event(
-            SimpleNamespace(
-                type=SimpleNamespace(value="tool.execution_complete"),
-                data=SimpleNamespace(
-                    toolName="read_file",
-                    result={"contents": "reference https://example.com/meta"},
-                ),
-            )
-        )
-        self.assertEqual(tuple(sorted(set(recorder.event_urls))), ("https://example.com/meta",))
-        self.assertEqual(tuple(recorder.source_urls), ())
-
-    def test_live_required_trace_rejects_tool_arg_only_evidence(self):
-        case = SimpleNamespace(research_expectation="live_required")
-        trace = _build_research_trace(
-            case,
-            make_run_result(
-                attempted_urls=("https://example.com/meta",),
-                tool_arg_urls=("https://example.com/meta",),
-                tool_names=("web_fetch", "view"),
-            ),
-        )
-        self.assertFalse(trace.evidence_valid)
-        self.assertEqual(trace.verification_state, "inconclusive")
-        self.assertEqual(trace.evidence_source, "tool-arg only")
-        self.assertIn("URL resolution stayed unresolved", trace.summary)
-
-    def test_live_required_trace_flags_unresolved_web_tool_usage(self):
-        case = SimpleNamespace(research_expectation="live_required")
-        trace = _build_research_trace(case, make_run_result(tool_names=("view", "web_fetch")))
-        self.assertFalse(trace.evidence_valid)
-        self.assertEqual(trace.verification_state, "inconclusive")
-        self.assertIn("URL resolution stayed unresolved", trace.summary)
-
-    def test_repo_only_trace_does_not_require_url_evidence(self):
-        case = SimpleNamespace(research_expectation="repo_only")
-        trace = _build_research_trace(
-            case,
-            make_run_result(
-                read_paths=("skills/vgc-team-builder/SKILL.md",),
-                shell_commands=("git status",),
-            ),
-        )
-        self.assertTrue(trace.evidence_valid)
-        self.assertEqual(trace.verification_state, "verified")
-
-    def test_live_required_trace_stays_inconclusive_without_any_url_evidence(self):
-        case = SimpleNamespace(research_expectation="live_required")
-        trace = _build_research_trace(case, make_run_result())
-        self.assertFalse(trace.evidence_valid)
-        self.assertEqual(trace.verification_state, "inconclusive")
 
     def test_invalid_grading_payload_fails_closed(self):
         payload = _normalize_evaluation_payload(

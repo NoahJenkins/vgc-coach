@@ -7,7 +7,7 @@ from pathlib import Path
 
 from autoresearch.config import SKILL_CONFIGS, add_run_arguments, get_skill_config, parse_run_date
 from autoresearch.reporting import current_timestamp, reset_report_dir, write_result_artifacts, write_run_status
-from autoresearch.results import FullEvalResult, StandaloneEvalResult, aggregate_validity, aggregate_verification_state
+from autoresearch.results import FullEvalResult, StandaloneEvalResult
 from autoresearch.standalone import run_standalone_eval
 
 
@@ -124,10 +124,6 @@ async def run_full_eval_suite(
         failed_skills=failed_skills,
         total_case_count=sum(report.case_count for report in skill_reports),
         skill_reports=tuple(skill_reports),
-        verification_state=aggregate_verification_state(
-            tuple(report.verification_state for report in skill_reports)
-        ),
-        evidence_valid=aggregate_validity([report.evidence_valid for report in skill_reports]),
         errors=tuple(suite_errors),
     )
 

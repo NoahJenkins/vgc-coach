@@ -155,7 +155,7 @@ The repo already includes:
 - Helper tools under `tools/`
 - One repository validation entrypoint at `python3 tools/validate.py`
 - Local eval runners at `tools/eval_skill.py` (one skill) and `tools/full_eval.py` (all skills)
-- Eval artifacts include research-trace metadata and explicit verification state so manual and future automated runs can be judged for signal, not just score
+- Eval artifacts that record which files, tools, and blocked URLs each answer used, and whether its grading was valid
 - Exact damage/KO/survival calc support for `vgc-calcs-assistant` via `python3 tools/browser_damage_calc.py`
 - A versioned, runtime-neutral `battle-state-v1` JSON contract and bounded local normalizer at `python3 tools/ingest_battle_state.py`
 - Opt-in `battle-ready` team building that can use live common cores, recent top teams, and calc-backed benchmark notes

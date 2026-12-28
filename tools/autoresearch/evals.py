@@ -8,12 +8,11 @@ from typing import Any
 
 from .config import REPO_ROOT
 from .context import CaseFile, SkillContext, extract_rubric_fail_triggers
-from .copilot_sdk import CopilotRunResult, _is_web_facing_tool, run_session
+from .copilot_sdk import CopilotRunResult, run_session
 from .reporting import write_json
 from .results import (
     CaseEvaluation,
     DimensionScore,
-    ResearchTrace,
     SCORE_DIMENSION_MAX,
     SCORE_DIMENSION_MIN,
     SkillEvaluation,
@@ -66,8 +65,15 @@ async def evaluate_skill(
         response_path = case_dir / "response.md"
         response_path.write_text(response.final_text.strip() + "\n")
 
-        research_trace = _build_research_trace(case=case, response=response)
-        write_json(case_dir / "research-trace.json", research_trace.to_dict())
+        write_json(
+            case_dir / "research-trace.json",
+            {
+                "tool_names": sorted(set(response.tool_names)),
+                "requested_urls": response.requested_urls,
+                "read_paths": response.read_paths,
+                "shell_commands": response.shell_commands,
+            },
+        )
 
         raw_evaluation_payload = await _grade_case_response(
             ctx=ctx,
@@ -83,9 +89,6 @@ async def evaluate_skill(
             case.name,
             expected_dimension_names=rubric_dimension_names,
         )
-        evaluation_payload["research_trace"] = research_trace.to_dict()
-        evaluation_payload["verification_state"] = research_trace.verification_state
-        evaluation_payload["evidence_valid"] = research_trace.evidence_valid
         evaluation_path = case_dir / "evaluation.json"
         write_json(evaluation_path, evaluation_payload)
 
@@ -104,12 +107,8 @@ async def evaluate_skill(
                 matched_fail_triggers=tuple(evaluation_payload["matched_fail_triggers"]),
                 summary=evaluation_payload["summary"],
                 recommended_smallest_fix=evaluation_payload["recommended_smallest_fix"],
-                source_urls=response.source_urls,
                 response_path=_display_path(response_path),
                 evaluation_path=_display_path(evaluation_path),
-                research_trace=research_trace,
-                verification_state=research_trace.verification_state,
-                evidence_valid=research_trace.evidence_valid,
                 evaluation_valid=evaluation_payload["evaluation_valid"],
                 grading_errors=tuple(evaluation_payload["grading_errors"]),
             )
@@ -121,8 +120,7 @@ async def evaluate_skill(
     )
     failure_categories = tuple(_top_items(case_results, "failure_categories"))
     matched_fail_triggers = tuple(_top_items(case_results, "matched_fail_triggers"))
-    verification_state = _aggregate_verification_state(case_results)
-    summary = _build_skill_summary(case_results, verification_state=verification_state)
+    summary = _build_skill_summary(case_results)
     grading_errors = tuple(
         error
         for case in case_results
@@ -135,9 +133,6 @@ async def evaluate_skill(
         failure_categories=failure_categories,
         matched_fail_triggers=matched_fail_triggers,
         summary=summary,
-        verification_state=verification_state,
-        evidence_valid=all(case.evidence_valid for case in case_results),
-        research_trace_summary=_build_research_trace_summary(case_results),
         evaluation_valid=all(case.evaluation_valid for case in case_results),
         grading_errors=grading_errors,
     )
@@ -430,15 +425,7 @@ def _top_items(cases: list[CaseEvaluation], attribute: str) -> list[str]:
     return [name for name, _count in counter.most_common()]
 
 
-def _aggregate_verification_state(cases: list[CaseEvaluation]) -> str:
-    if any(not case.evaluation_valid for case in cases):
-        return "invalid_grading"
-    if any(not case.evidence_valid for case in cases):
-        return "inconclusive"
-    return "verified"
-
-
-def _build_skill_summary(cases: list[CaseEvaluation], *, verification_state: str) -> str:
+def _build_skill_summary(cases: list[CaseEvaluation]) -> str:
     if not cases:
         return "No eval cases were available."
 
@@ -446,13 +433,6 @@ def _build_skill_summary(cases: list[CaseEvaluation], *, verification_state: str
     if invalid_cases:
         invalid_names = ", ".join(case.case_name for case in invalid_cases)
         return f"Invalid grading output for: {invalid_names}."
-
-    if verification_state == "inconclusive":
-        inconclusive_cases = ", ".join(case.case_name for case in cases if not case.evidence_valid)
-        return (
-            f"Inconclusive verification for: {inconclusive_cases}. "
-            "Currentness-sensitive cases did not record enough live research evidence."
-        )
 
     weakest = min(cases, key=lambda case: case.overall_score)
     strongest = max(cases, key=lambda case: case.overall_score)
@@ -463,122 +443,3 @@ def _build_skill_summary(cases: list[CaseEvaluation], *, verification_state: str
         f"Strongest case: {strongest.case_name} ({strongest.overall_score}). "
         f"Recurring failure categories: {category_text}."
     )
-
-
-def _build_research_trace(case: CaseFile, response: CopilotRunResult) -> ResearchTrace:
-    expectation = case.research_expectation
-    live_research_expected = expectation != "repo_only"
-    tool_names = tuple(sorted(set(response.tool_names)))
-    web_tool_names = tuple(name for name in tool_names if _is_web_facing_tool(name))
-
-    evidence_valid = bool(response.source_urls) if live_research_expected else True
-    verification_state = "verified" if evidence_valid else "inconclusive"
-    evidence_source = _describe_evidence_source(
-        requested_urls=response.requested_urls,
-        tool_arg_urls=response.tool_arg_urls,
-        event_urls=response.event_urls,
-    )
-    url_resolution_detail = _describe_url_resolution(
-        live_research_expected=live_research_expected,
-        evidence_valid=evidence_valid,
-        evidence_source=evidence_source,
-        successful_source_urls=response.source_urls,
-        web_tool_names=web_tool_names,
-        requested_urls=response.requested_urls,
-    )
-
-    if live_research_expected:
-        summary = (
-            f"Expected live research. Evidence source: {evidence_source}. "
-            f"{url_resolution_detail} Recorded {len(response.requested_urls)} requested URL accesses, "
-            f"{len(response.approved_urls)} approved URL accesses, {len(response.attempted_urls)} executed URL observations, "
-            f"and {len(response.source_urls)} successful source URLs."
-        )
-    else:
-        summary = (
-            f"Live research not required. Recorded {len(response.read_paths)} local reads and "
-            f"{len(response.shell_commands)} shell inspection commands."
-        )
-
-    return ResearchTrace(
-        expectation=expectation,
-        live_research_expected=live_research_expected,
-        requested_urls=response.requested_urls,
-        attempted_urls=response.attempted_urls,
-        approved_urls=response.approved_urls,
-        tool_arg_urls=response.tool_arg_urls,
-        event_urls=response.event_urls,
-        successful_source_urls=response.source_urls,
-        tool_names=tool_names,
-        read_paths=response.read_paths,
-        shell_commands=response.shell_commands,
-        evidence_valid=evidence_valid,
-        verification_state=verification_state,
-        evidence_source=evidence_source,
-        url_resolution_detail=url_resolution_detail,
-        summary=summary,
-    )
-
-
-def _build_research_trace_summary(cases: list[CaseEvaluation]) -> str:
-    if not cases:
-        return "No research trace data recorded."
-
-    verified_count = sum(1 for case in cases if case.evidence_valid)
-    requested_urls = sum(len(case.research_trace.requested_urls) for case in cases)
-    attempted_urls = sum(len(case.research_trace.attempted_urls) for case in cases)
-    approved_urls = sum(len(case.research_trace.approved_urls) for case in cases)
-    successful_urls = sum(len(case.research_trace.successful_source_urls) for case in cases)
-    sources = Counter(case.research_trace.evidence_source for case in cases)
-    source_summary = ", ".join(
-        f"{source} x{count}" for source, count in sorted(sources.items())
-    )
-    return (
-        f"Verified evidence for {verified_count}/{len(cases)} cases. "
-        f"Recorded {requested_urls} requested URL accesses, {approved_urls} approved URL accesses, "
-        f"{attempted_urls} executed URL observations, and {successful_urls} successful source URLs. "
-        f"Evidence sources: {source_summary or 'none'}."
-    )
-
-
-def _describe_evidence_source(
-    *,
-    requested_urls: tuple[str, ...],
-    tool_arg_urls: tuple[str, ...],
-    event_urls: tuple[str, ...],
-) -> str:
-    channels = []
-    if requested_urls:
-        channels.append("permission-path")
-    if tool_arg_urls:
-        channels.append("tool-arg")
-    if event_urls:
-        channels.append("tool-event/result")
-    if not channels:
-        return "none"
-    if len(channels) == 1:
-        return f"{channels[0]} only"
-    return "mixed"
-
-
-def _describe_url_resolution(
-    *,
-    live_research_expected: bool,
-    evidence_valid: bool,
-    evidence_source: str,
-    successful_source_urls: tuple[str, ...],
-    web_tool_names: tuple[str, ...],
-    requested_urls: tuple[str, ...],
-) -> str:
-    if not live_research_expected:
-        return "Local-only verification was sufficient."
-    if evidence_valid:
-        return (
-            f"Resolved {len(successful_source_urls)} concrete source URLs from {evidence_source}."
-        )
-    if web_tool_names:
-        tools = ", ".join(f"`{name}`" for name in web_tool_names)
-        return f"Web tools ran ({tools}) but URL resolution stayed unresolved, so evidence is inconclusive."
-    if requested_urls:
-        return "Only permission-path URL requests were recorded, which is not enough to prove a live source was actually used."
-    return "No concrete live-research URL evidence was recorded."

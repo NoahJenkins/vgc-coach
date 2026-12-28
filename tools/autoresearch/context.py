@@ -16,7 +16,6 @@ class CaseFile:
     raw_text: str
     request: str
     checks: tuple[str, ...]
-    research_expectation: str
 
 
 @dataclass(frozen=True)
@@ -31,13 +30,7 @@ class SkillContext:
 def load_skill_context(config: SkillConfig) -> SkillContext:
     skill_text = config.skill_file.read_text()
     rubric_text = config.rubric_file.read_text()
-    default_research_expectation = (
-        "live_required" if config.live_research_policy == "required" else "repo_only"
-    )
-    cases = tuple(
-        load_case_file(path, default_research_expectation=default_research_expectation)
-        for path in sorted(config.fixture_dir.glob("case-*.md"))
-    )
+    cases = tuple(load_case_file(path) for path in sorted(config.fixture_dir.glob("case-*.md")))
     shared_reference_files = tuple(sorted(_collect_shared_reference_files(config)))
     return SkillContext(
         config=config,
@@ -48,22 +41,18 @@ def load_skill_context(config: SkillConfig) -> SkillContext:
     )
 
 
-def load_case_file(path: Path, *, default_research_expectation: str = "live_required") -> CaseFile:
+def load_case_file(path: Path) -> CaseFile:
     raw_text = path.read_text()
     request = _extract_request(raw_text)
     if not request:
         raise ValueError(f"Fixture {path} has an empty Request block.")
     checks = tuple(_extract_bullets_after_label(raw_text, "Checks:"))
-    research_expectation = _extract_inline_value(raw_text, "Research expectation:")
-    if not research_expectation:
-        research_expectation = default_research_expectation
     return CaseFile(
         name=path.stem,
         path=path,
         raw_text=raw_text,
         request=request,
         checks=checks,
-        research_expectation=research_expectation,
     )
 
 
@@ -139,10 +128,3 @@ def _extract_bullets_after_label(text: str, label: str) -> list[str]:
             break
 
     return bullets
-
-
-def _extract_inline_value(text: str, label: str) -> str:
-    for line in text.splitlines():
-        if line.startswith(label):
-            return line.partition(":")[2].strip()
-    return ""

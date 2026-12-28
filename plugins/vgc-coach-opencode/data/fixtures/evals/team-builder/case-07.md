@@ -1,7 +1,5 @@
 # Case 07
 
-Research expectation: live_required
-
 Request:
 
 `Build me a battle-ready Champions team around Mega Steelix with EVs and benchmark notes.`
