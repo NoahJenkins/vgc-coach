@@ -4,6 +4,12 @@
   "installCommand": "",
   "buildCommand": "node build.mjs",
   "outputDirectory": "dist",
+  "git": {
+    "deploymentEnabled": {
+      "ci/**": false,
+      "dependabot/**": false
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",

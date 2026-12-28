@@ -90,6 +90,8 @@ The project website lives in `site/` and is deployed on Vercel from that directo
 
 When importing to Vercel, set the Root Directory to `site` so the build runs `node build.mjs`. The site has no third-party packages, so there is no install step.
 
+Vercel deploys `main` to production and builds a preview for every other branch, except `ci/**` and `dependabot/**`. Those branches are for changes that cannot alter the built site.
+
 ## Prerequisites
 
 This repo does not have a root application package to install for contributor/source work. The main requirements are:
