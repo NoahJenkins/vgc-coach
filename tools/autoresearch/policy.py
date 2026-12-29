@@ -5,7 +5,7 @@ import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .config import REPO_ROOT, RunProfile, SkillConfig
+from .config import REPO_ROOT
 
 if TYPE_CHECKING:
     from copilot.generated.session_events import PermissionRequest
@@ -104,37 +104,6 @@ _LS_FILES_OPTIONS = frozenset(
 )
 
 
-def get_allowed_write_roots(
-    config: SkillConfig,
-    *,
-    allow_eval_tightening: bool,
-    run_profile: RunProfile,
-) -> tuple[Path, ...]:
-    roots = [config.skill_file]
-    if run_profile != "daily_sentinel":
-        roots.append(config.docs_dir)
-    if allow_eval_tightening:
-        roots.extend((config.fixture_dir, config.rubric_file))
-    return tuple(roots)
-
-
-def is_path_allowed_for_write(
-    path: str | None,
-    config: SkillConfig,
-    allow_eval_tightening: bool,
-    *,
-    run_profile: RunProfile = "manual",
-) -> bool:
-    return is_path_within_roots(
-        path,
-        get_allowed_write_roots(
-            config,
-            allow_eval_tightening=allow_eval_tightening,
-            run_profile=run_profile,
-        ),
-    )
-
-
 def is_path_within_roots(path: str | None, roots: tuple[Path, ...]) -> bool:
     if not path:
         return False
@@ -175,32 +144,12 @@ def is_path_allowed_for_read(path: str | None, attachment_paths: tuple[str, ...]
 
 def make_permission_handler(
     *,
-    config: SkillConfig | None,
-    allow_writes: bool,
-    allow_eval_tightening: bool,
-    run_profile: RunProfile,
     allow_live_research: bool,
     recorder: Any,
     attachment_paths: tuple[str, ...] = (),
-    write_roots: tuple[Path, ...] | None = None,
+    write_roots: tuple[Path, ...] = (),
 ):
-    """Build the session permission handler.
-
-    `write_roots` replaces the skill-derived write scope for sessions that are
-    not editing a skill, such as the regulation transition drafter.
-    """
-    if write_roots is None and config is None:
-        raise ValueError("A skill config or explicit write_roots is required.")
-
-    def write_allowed(path: str) -> bool:
-        if write_roots is not None:
-            return is_path_within_roots(path, write_roots)
-        return is_path_allowed_for_write(
-            path,
-            config,
-            allow_eval_tightening,
-            run_profile=run_profile,
-        )
+    """Build the session permission handler. Without `write_roots`, it is read-only."""
 
     def handler(request: "PermissionRequest", invocation: dict[str, str]) -> "PermissionRequestResult":
         from copilot.generated.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
@@ -217,15 +166,15 @@ def make_permission_handler(
 
         if kind == "write":
             paths = _paths_from_request(request)
-            if not allow_writes:
+            if not write_roots:
                 return PermissionDecisionReject(
                     feedback="This session is read-only.",
                 )
-            if paths and all(write_allowed(path) for path in paths):
+            if paths and all(is_path_within_roots(path, write_roots) for path in paths):
                 recorder.write_paths.extend(paths)
                 return PermissionDecisionApproveOnce()
             return PermissionDecisionReject(
-                feedback="Writes are restricted to the skill write scope.",
+                feedback="Writes are restricted to the session write scope.",
             )
 
         if kind == "url":

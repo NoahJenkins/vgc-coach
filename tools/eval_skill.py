@@ -5,7 +5,7 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from autoresearch.config import DEFAULT_REPORT_ROOT, choose_skill, parse_run_date
+from autoresearch.config import DEFAULT_REPORT_ROOT, choose_skill, positive_int, parse_run_date
 from autoresearch.standalone import run_standalone_eval
 
 
@@ -21,14 +21,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--model", default=None, help="Model override")
     parser.add_argument(
-        "--profile",
-        choices=("daily_sentinel", "manual"),
-        default="manual",
-        help="Run profile",
-    )
-    parser.add_argument(
         "--case-limit",
-        type=int,
+        type=positive_int,
         default=None,
         help="Limit evals to the first N cases for smoke testing",
     )
@@ -55,7 +49,6 @@ async def main() -> int:
         config=config,
         provider_name=args.provider,
         model=args.model,
-        run_profile=args.profile,
         case_limit=args.case_limit,
         session_timeout=args.session_timeout,
         report_dir=report_dir,

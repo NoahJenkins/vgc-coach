@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,16 +27,6 @@ class SkillContext:
     rubric_text: str
     cases: tuple[CaseFile, ...]
     shared_reference_files: tuple[Path, ...]
-
-    @property
-    def writable_roots(self) -> tuple[Path, ...]:
-        return (self.config.skill_file, self.config.docs_dir)
-
-
-@dataclass(frozen=True)
-class SnapshotEntry:
-    digest: str
-    text: str
 
 
 def load_skill_context(config: SkillConfig) -> SkillContext:
@@ -87,52 +76,6 @@ def extract_rubric_fail_triggers(rubric_text: str) -> tuple[str, ...]:
         if bullets:
             return bullets
     return ()
-
-
-def snapshot_paths(roots: tuple[Path, ...]) -> dict[str, SnapshotEntry]:
-    entries: dict[str, SnapshotEntry] = {}
-    for path in iter_files(roots):
-        relative = path.relative_to(REPO_ROOT).as_posix()
-        text = path.read_text()
-        entries[relative] = SnapshotEntry(
-            digest=hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            text=text,
-        )
-    return entries
-
-
-def diff_snapshots(
-    before: dict[str, SnapshotEntry], after: dict[str, SnapshotEntry]
-) -> tuple[str, ...]:
-    changed = []
-    keys = sorted(set(before) | set(after))
-    for key in keys:
-        if before.get(key) != after.get(key):
-            changed.append(key)
-    return tuple(changed)
-
-
-def restore_snapshot(snapshot: dict[str, SnapshotEntry], roots: tuple[Path, ...]) -> None:
-    existing = {path.relative_to(REPO_ROOT).as_posix(): path for path in iter_files(roots)}
-    for relative, path in existing.items():
-        if relative not in snapshot:
-            path.unlink()
-
-    for relative, entry in snapshot.items():
-        path = REPO_ROOT / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(entry.text)
-
-
-def iter_files(roots: tuple[Path, ...]) -> tuple[Path, ...]:
-    files: list[Path] = []
-    for root in roots:
-        if root.is_file():
-            files.append(root)
-            continue
-        if root.is_dir():
-            files.extend(sorted(path for path in root.rglob("*") if path.is_file()))
-    return tuple(sorted(set(files)))
 
 
 def _collect_shared_reference_files(config: SkillConfig) -> set[Path]:

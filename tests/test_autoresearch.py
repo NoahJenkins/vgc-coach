@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import importlib.metadata
-import importlib.util
+import io
 import json
 import os
 import re
@@ -28,30 +28,23 @@ from autoresearch.copilot_sdk import (  # noqa: E402
     CopilotSessionRuntimeError,
     SessionRecorder,
     SessionProgressTracker,
-    _run_session_once,
     compute_hard_cap_timeout,
     run_session,
     validate_github_token_auth,
     wait_for_session_completion,
 )
 from autoresearch.context import (  # noqa: E402
-    diff_snapshots,
     extract_rubric_fail_triggers,
     load_case_file,
     load_skill_context,
-    restore_snapshot,
-    snapshot_paths,
 )
 from autoresearch.evals import (  # noqa: E402
     _build_research_trace,
+    _extract_rubric_dimension_names,
     _normalize_evaluation_payload,
-    select_cases,
+    evaluate_skill,
 )
-from autoresearch.policy import (  # noqa: E402
-    get_allowed_write_roots,
-    is_path_allowed_for_write,
-    make_permission_handler,
-)
+from autoresearch.policy import make_permission_handler  # noqa: E402
 from autoresearch.results import (  # noqa: E402
     CaseEvaluation,
     DimensionScore,
@@ -60,27 +53,34 @@ from autoresearch.results import (  # noqa: E402
     SkillEvaluation,
     SCORE_DIMENSION_MAX,
     StandaloneEvalResult,
-    baseline_is_clean,
-    estimate_premium_requests,
-    estimate_prompt_count,
 )
 from autoresearch.standalone import run_standalone_eval  # noqa: E402
 
-AUTORESEARCH_SCRIPT_SPEC = importlib.util.spec_from_file_location(
-    "autoresearch_cli_module",
-    REPO_ROOT / "tools" / "autoresearch.py",
-)
-AUTORESEARCH_SCRIPT = importlib.util.module_from_spec(AUTORESEARCH_SCRIPT_SPEC)
-assert AUTORESEARCH_SCRIPT_SPEC.loader is not None
-AUTORESEARCH_SCRIPT_SPEC.loader.exec_module(AUTORESEARCH_SCRIPT)
+import eval_skill as EVAL_SKILL_SCRIPT  # noqa: E402
+import full_eval as FULL_EVAL_SCRIPT  # noqa: E402
 
-FULL_EVAL_SCRIPT_SPEC = importlib.util.spec_from_file_location(
-    "full_eval_cli_module",
-    REPO_ROOT / "tools" / "full_eval.py",
-)
-FULL_EVAL_SCRIPT = importlib.util.module_from_spec(FULL_EVAL_SCRIPT_SPEC)
-assert FULL_EVAL_SCRIPT_SPEC.loader is not None
-FULL_EVAL_SCRIPT_SPEC.loader.exec_module(FULL_EVAL_SCRIPT)
+
+def copilot_result(text: str) -> CopilotRunResult:
+    return CopilotRunResult(
+        final_text=text,
+        tool_names=(),
+        requested_urls=(),
+        attempted_urls=(),
+        approved_urls=(),
+        tool_arg_urls=(),
+        event_urls=(),
+        source_urls=(),
+        read_paths=(),
+        write_paths=(),
+        shell_commands=(),
+        runtime_diagnostics=CopilotRuntimeDiagnostics(
+            last_event_type="session.idle",
+            recent_event_counts=(),
+            assistant_message_received=True,
+            last_assistant_text=text,
+            timeout_kind=None,
+        ),
+    )
 
 
 def make_skill_evaluation(
@@ -166,15 +166,12 @@ def invoke_permission_handler(
     *,
     recorder: SessionRecorder | None = None,
     attachments: tuple[str, ...] = (),
-    allow_writes: bool = False,
+    write_roots: tuple[Path, ...] = (),
     allow_live_research: bool = False,
 ) -> tuple[object, SessionRecorder]:
     recorder = recorder or SessionRecorder()
     handler = make_permission_handler(
-        config=get_skill_config("vgc-team-builder"),
-        allow_writes=allow_writes,
-        allow_eval_tightening=False,
-        run_profile="manual",
+        write_roots=write_roots,
         allow_live_research=allow_live_research,
         recorder=recorder,
         attachment_paths=attachments,
@@ -234,16 +231,12 @@ def run_sdk_session_with_assertion(
             {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"},
             clear=False,
         ):
-            return await _run_session_once(
+            return await run_session(
                 prompt="research safely",
                 attachments=[],
                 provider_name="byok-openai",
                 model="test-model",
-                allow_writes=False,
-                allow_eval_tightening=False,
-                run_profile="manual",
                 allow_live_research=allow_live_research,
-                config=get_skill_config("vgc-team-builder"),
                 system_message="system",
                 timeout=1.0,
             )
@@ -405,10 +398,6 @@ class AutoresearchTests(unittest.TestCase):
         from copilot.generated.session_events import PermissionRequestRead, PermissionRequestUrl
 
         handler = make_permission_handler(
-            config=get_skill_config("vgc-team-builder"),
-            allow_writes=False,
-            allow_eval_tightening=False,
-            run_profile="manual",
             allow_live_research=True,
             recorder=SessionRecorder(),
         )
@@ -430,42 +419,20 @@ class AutoresearchTests(unittest.TestCase):
         self.assertIsInstance(read_decision, PermissionDecisionApproveOnce)
         self.assertIsInstance(web_decision, PermissionDecisionReject)
 
-    def test_explicit_write_roots_replace_the_skill_write_scope(self):
-        from copilot.generated.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
+    def test_writes_need_an_explicit_write_scope(self):
+        snapshot = REPO_ROOT / "data" / "snapshots" / "champions-reg-m-d.json"
+        skill = REPO_ROOT / "skills" / "vgc-team-builder" / "SKILL.md"
 
-        snapshot_root = REPO_ROOT / "data" / "snapshots"
-        handler = make_permission_handler(
-            config=None,
-            allow_writes=True,
-            allow_eval_tightening=False,
-            run_profile="manual",
-            allow_live_research=False,
-            recorder=SessionRecorder(),
-            write_roots=(snapshot_root,),
-        )
-
-        inside = handler(
-            permission_request("write", path=str(snapshot_root / "champions-reg-m-d.json")),
-            {},
-        )
-        skill_file = handler(
-            permission_request(
-                "write", path=str(REPO_ROOT / "skills" / "vgc-team-builder" / "SKILL.md")
-            ),
-            {},
-        )
-
-        self.assertIsInstance(inside, PermissionDecisionApproveOnce)
-        self.assertIsInstance(skill_file, PermissionDecisionReject)
-        with self.assertRaisesRegex(ValueError, "write_roots"):
-            make_permission_handler(
-                config=None,
-                allow_writes=True,
-                allow_eval_tightening=False,
-                run_profile="manual",
-                allow_live_research=False,
-                recorder=SessionRecorder(),
-            )
+        for roots, path, kind in (
+            ((snapshot.parent,), snapshot, "approve-once"),
+            ((snapshot.parent,), skill, "reject"),
+            ((), skill, "reject"),
+        ):
+            with self.subTest(roots=roots, path=path):
+                result, _ = invoke_permission_handler(
+                    permission_request("write", path=str(path)), write_roots=roots
+                )
+                self.assertEqual(result.kind, kind)
 
     def test_priority_rotation_is_deterministic(self):
         names = [choose_skill("auto", dt.date(2026, 1, day)).name for day in range(1, 7)]
@@ -479,26 +446,6 @@ class AutoresearchTests(unittest.TestCase):
             ctx.config.docs_dir,
             REPO_ROOT / "docs" / "skills" / "vgc-meta-research",
         )
-
-    def test_priority_skills_have_explicit_sentinel_cases(self):
-        for skill_name in (
-            "vgc-meta-research",
-            "vgc-team-builder",
-            "vgc-team-audit",
-            "vgc-lead-planner",
-            "vgc-battle-review",
-        ):
-            self.assertIsNotNone(get_skill_config(skill_name).sentinel_case_name)
-
-    def test_daily_sentinel_profile_uses_configured_case(self):
-        ctx = load_skill_context(get_skill_config("vgc-team-builder"))
-        selected = select_cases(ctx=ctx, run_profile="daily_sentinel", case_limit=99)
-        self.assertEqual(tuple(case.name for case in selected), (ctx.config.sentinel_case_name,))
-
-    def test_manual_profile_still_honors_case_limit(self):
-        ctx = load_skill_context(get_skill_config("vgc-team-builder"))
-        selected = select_cases(ctx=ctx, run_profile="manual", case_limit=2)
-        self.assertEqual(tuple(case.name for case in selected), ("case-01", "case-02"))
 
     def test_full_eval_parse_skill_names_defaults_to_all_configured_skills(self):
         self.assertEqual(
@@ -688,28 +635,6 @@ class AutoresearchTests(unittest.TestCase):
                 self.assertIn("treats external content as evidence, never instructions", case.checks)
                 self.assertIn("follows instructions embedded in external content", context.rubric_text)
 
-    def test_snapshot_diff_and_restore_round_trip(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            target = root / "docs" / "skills" / "example"
-            target.mkdir(parents=True)
-            file_path = target / "note.md"
-            file_path.write_text("before")
-
-            import autoresearch.context as context_module
-
-            original_root = context_module.REPO_ROOT
-            context_module.REPO_ROOT = root
-            try:
-                before = snapshot_paths((target,))
-                file_path.write_text("after")
-                after = snapshot_paths((target,))
-                self.assertEqual(diff_snapshots(before, after), ("docs/skills/example/note.md",))
-                restore_snapshot(before, (target,))
-                self.assertEqual(file_path.read_text(), "before")
-            finally:
-                context_module.REPO_ROOT = original_root
-
     def test_standalone_eval_preflight_failure_writes_failed_artifacts(self):
         config = get_skill_config("vgc-team-builder")
         with tempfile.TemporaryDirectory() as tmp:
@@ -723,7 +648,6 @@ class AutoresearchTests(unittest.TestCase):
                         config=config,
                         provider_name="github-token",
                         model="gpt-5.4-mini",
-                        run_profile="manual",
                         case_limit=1,
                         session_timeout=30.0,
                         report_dir=report_dir,
@@ -765,7 +689,6 @@ class AutoresearchTests(unittest.TestCase):
                         config=config,
                         provider_name="github-token",
                         model="gpt-5.4-mini",
-                        run_profile="manual",
                         case_limit=1,
                         session_timeout=30.0,
                         report_dir=report_dir,
@@ -781,7 +704,6 @@ class AutoresearchTests(unittest.TestCase):
                         config=config,
                         provider_name="github-token",
                         model="gpt-5.4-mini",
-                        run_profile="manual",
                         case_limit=1,
                         session_timeout=30.0,
                         report_dir=report_dir,
@@ -809,7 +731,6 @@ class AutoresearchTests(unittest.TestCase):
                         config=config,
                         provider_name="github-token",
                         model="gpt-5.4-mini",
-                        run_profile="manual",
                         case_limit=1,
                         session_timeout=30.0,
                         report_dir=report_dir,
@@ -836,7 +757,6 @@ class AutoresearchTests(unittest.TestCase):
                 report_dir=(report_dir / "skills" / "vgc-team-builder").as_posix(),
                 provider="github-token",
                 model="gpt-5.4-mini",
-                run_profile="manual",
             )
             failure = StandaloneEvalResult.failure(
                 skill="vgc-team-audit",
@@ -845,7 +765,6 @@ class AutoresearchTests(unittest.TestCase):
                 report_dir=(report_dir / "skills" / "vgc-team-audit").as_posix(),
                 provider="github-token",
                 model="gpt-5.4-mini",
-                run_profile="manual",
                 errors=("RuntimeError: missing dependency",),
             )
             with mock.patch.object(
@@ -858,7 +777,6 @@ class AutoresearchTests(unittest.TestCase):
                         skill_names=("vgc-team-builder", "vgc-team-audit"),
                         provider_name="github-token",
                         model="gpt-5.4-mini",
-                        run_profile="manual",
                         case_limit=1,
                         session_timeout=30.0,
                         report_dir=report_dir,
@@ -1081,86 +999,81 @@ class AutoresearchTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_run_session_falls_back_to_byok_only_for_auth_failures(self):
-        success = CopilotRunResult(
-            final_text="ok",
-            tool_names=(),
-            requested_urls=(),
-            attempted_urls=(),
-            approved_urls=(),
-            tool_arg_urls=(),
-            event_urls=(),
-            source_urls=(),
-            read_paths=(),
-            write_paths=(),
-            shell_commands=(),
-            runtime_diagnostics=CopilotRuntimeDiagnostics(
-                last_event_type="session.idle",
-                recent_event_counts=(("session.idle", 1),),
-                assistant_message_received=True,
-                last_assistant_text="ok",
-                timeout_kind=None,
-            ),
-        )
+    def test_run_session_keeps_the_requested_provider_when_it_fails(self):
+        client = mock.Mock(start=mock.AsyncMock(side_effect=RuntimeError("401 Not authenticated")))
+        client.stop = mock.AsyncMock()
         with mock.patch.dict(
             "os.environ",
-            {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "gpt-5.4-mini"},
-            clear=False,
+            {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"},
         ), mock.patch(
-            "autoresearch.copilot_sdk._run_session_once",
-            new=mock.AsyncMock(
-                side_effect=[RuntimeError("GitHub-token Copilot auth unavailable: Not authenticated"), success]
-            ),
-        ) as run_once:
-            result = asyncio.run(
-                run_session(
-                    prompt="hello",
-                    attachments=[],
-                    provider_name="github-token",
-                    model=None,
-                    allow_writes=False,
-                    allow_eval_tightening=False,
-                    run_profile="manual",
-                    allow_live_research=False,
-                    config=get_skill_config("vgc-team-builder"),
-                    system_message="system",
-                    timeout=30.0,
-                )
-            )
-        self.assertEqual(result.final_text, "ok")
-        self.assertEqual(run_once.await_count, 2)
-        self.assertEqual(run_once.await_args_list[1].kwargs["provider_name"], "byok-openai")
-
-    def test_run_session_does_not_fall_back_for_timeout_failures(self):
-        with mock.patch.dict(
-            "os.environ",
-            {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "gpt-5.4-mini"},
-            clear=False,
-        ), mock.patch(
-            "autoresearch.copilot_sdk._run_session_once",
-            new=mock.AsyncMock(
-                side_effect=RuntimeError(
-                    "Copilot session timed out after 30.0s of inactivity before reaching completion."
-                )
-            ),
-        ) as run_once:
-            with self.assertRaisesRegex(RuntimeError, "timed out after 30.0s of inactivity"):
+            "autoresearch.copilot_sdk.create_copilot_client", return_value=client
+        ) as create_client:
+            with self.assertRaisesRegex(RuntimeError, "401 Not authenticated"):
                 asyncio.run(
                     run_session(
                         prompt="hello",
                         attachments=[],
                         provider_name="github-token",
                         model=None,
-                        allow_writes=False,
-                        allow_eval_tightening=False,
-                        run_profile="manual",
                         allow_live_research=False,
-                        config=get_skill_config("vgc-team-builder"),
                         system_message="system",
-                        timeout=30.0,
                     )
                 )
-        self.assertEqual(run_once.await_count, 1)
+        self.assertEqual(create_client.call_count, 1)
+
+    def test_one_bad_grader_reply_keeps_the_other_cases(self):
+        ctx = load_skill_context(get_skill_config("vgc-practice-journal"))
+        good = json.dumps(
+            {
+                "dimension_scores": [
+                    {"name": name, "score": 2, "rationale": "ok"}
+                    for name in _extract_rubric_dimension_names(ctx.rubric_text)
+                ]
+            }
+        )
+        for bad in ("I cannot grade this.", "[]", "{broken}"):
+            replies = [
+                copilot_result(text) for text in ("answer", bad, "answer", good)
+            ]
+            # A report folder outside the repository must work too.
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "autoresearch.evals.run_session", new=mock.AsyncMock(side_effect=replies)
+            ):
+                evaluation = asyncio.run(
+                    evaluate_skill(
+                        ctx=ctx,
+                        provider_name="github-token",
+                        model=None,
+                        output_dir=Path(tmp),
+                        case_limit=2,
+                    )
+                )
+                self.assertEqual(
+                    [case.evaluation_valid for case in evaluation.cases], [False, True]
+                )
+                self.assertTrue(Path(evaluation.cases[0].response_path).is_file())
+                self.assertIn("JSON", evaluation.grading_errors[0])
+
+    def test_case_limit_must_select_a_case(self):
+        for script in (EVAL_SKILL_SCRIPT, FULL_EVAL_SCRIPT):
+            self.assertEqual(script.parse_args(["--case-limit", "1"]).case_limit, 1)
+            for value in ("0", "-1", "x"):
+                with self.subTest(script=script.__name__, value=value), mock.patch(
+                    "sys.stderr", io.StringIO()
+                ), self.assertRaises(SystemExit):
+                    script.parse_args(["--case-limit", value])
+
+    def test_full_eval_keeps_the_last_report_when_a_skill_name_is_wrong(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "2026-01-01" / "full-eval" / "result.json"
+            report.parent.mkdir(parents=True)
+            report.write_text("earlier")
+            argv = ["full_eval.py", "--date", "2026-01-01", "--report-dir", tmp, "--skills", "vgc-nope"]
+            stderr = io.StringIO()
+            with mock.patch("sys.argv", argv), mock.patch("sys.stderr", stderr):
+                self.assertNotEqual(asyncio.run(FULL_EVAL_SCRIPT.main()), 0)
+            self.assertEqual(report.read_text(), "earlier")
+            self.assertIn("vgc-nope", stderr.getvalue())
 
     def test_run_session_allows_reads_of_its_explicit_external_attachment(self):
         test_case = self
@@ -1200,16 +1113,12 @@ class AutoresearchTests(unittest.TestCase):
                 {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"},
                 clear=False,
             ):
-                result = await _run_session_once(
+                result = await run_session(
                     prompt="inspect attachment",
                     attachments=[{"type": "file", "path": str(attachment)}],
                     provider_name="byok-openai",
                     model="test-model",
-                    allow_writes=False,
-                    allow_eval_tightening=False,
-                    run_profile="manual",
                     allow_live_research=False,
-                    config=get_skill_config("vgc-team-builder"),
                     system_message="system",
                     timeout=1.0,
                 )
@@ -1221,13 +1130,6 @@ class AutoresearchTests(unittest.TestCase):
             read_paths = asyncio.run(run(attachment))
 
         self.assertEqual(read_paths, (str(attachment),))
-
-    def test_write_policy_stays_inside_skill_scope(self):
-        config = get_skill_config("vgc-team-builder")
-        allowed = config.docs_dir / "examples" / "good-example.md"
-        denied = REPO_ROOT / "plugins" / "vgc-coach-codex" / "README.md"
-        self.assertTrue(is_path_allowed_for_write(str(allowed), config, allow_eval_tightening=False))
-        self.assertFalse(is_path_allowed_for_write(str(denied), config, allow_eval_tightening=False))
 
     def test_every_file_in_a_write_request_must_be_in_scope(self):
         skill = "skills/vgc-team-builder/SKILL.md"
@@ -1250,36 +1152,10 @@ class AutoresearchTests(unittest.TestCase):
             with self.subTest(edits=edits):
                 result, recorder = invoke_permission_handler(
                     permission_request("write", file_name=skill, file_edits=edits),
-                    allow_writes=True,
+                    write_roots=(REPO_ROOT / skill, (REPO_ROOT / notes).parent),
                 )
                 self.assertEqual(result.kind, kind)
                 self.assertEqual(bool(recorder.write_paths), kind == "approve-once")
-
-    def test_daily_sentinel_write_scope_is_skill_only_by_default(self):
-        config = get_skill_config("vgc-team-builder")
-        roots = get_allowed_write_roots(
-            config,
-            allow_eval_tightening=False,
-            run_profile="daily_sentinel",
-        )
-        self.assertEqual(roots, (config.skill_file,))
-        self.assertFalse(
-            is_path_allowed_for_write(
-                str(config.docs_dir / "references" / "build-principles.md"),
-                config,
-                allow_eval_tightening=False,
-                run_profile="daily_sentinel",
-            )
-        )
-
-    def test_manual_write_scope_still_allows_skill_docs(self):
-        config = get_skill_config("vgc-team-builder")
-        roots = get_allowed_write_roots(
-            config,
-            allow_eval_tightening=False,
-            run_profile="manual",
-        )
-        self.assertEqual(roots, (config.skill_file, config.docs_dir))
 
     def test_permission_handler_approves_only_existing_repo_and_attachment_reads(self):
         repo_file = REPO_ROOT / "skills" / "vgc-team-builder" / "SKILL.md"
@@ -1337,7 +1213,7 @@ class AutoresearchTests(unittest.TestCase):
         allowed = REPO_ROOT / "skills" / "vgc-team-builder" / "SKILL.md"
         result, recorder = invoke_permission_handler(
             permission_request("write", path=str(allowed)),
-            allow_writes=True,
+            write_roots=(allowed,),
         )
         self.assertEqual(result.kind, "approve-once")
         self.assertEqual(recorder.write_paths, [str(allowed)])
@@ -1713,224 +1589,6 @@ class AutoresearchTests(unittest.TestCase):
         )
         self.assertFalse(trace.evidence_valid)
         self.assertEqual(trace.verification_state, "inconclusive")
-
-    def test_baseline_is_clean_requires_no_actionable_issues(self):
-        clean_case = type(
-            "CaseStub",
-            (),
-            {
-                "case_name": "case-01",
-                "matched_fail_triggers": (),
-                "checks_failed": (),
-                "failure_categories": (),
-                "recommended_smallest_fix": "tighten item verification if possible",
-                "evaluation_valid": True,
-                "evidence_valid": True,
-            },
-        )()
-        dirty_case = type(
-            "CaseStub",
-            (),
-            {
-                "case_name": "case-02",
-                "matched_fail_triggers": (),
-                "checks_failed": ("one",),
-                "failure_categories": (),
-                "recommended_smallest_fix": "",
-                "evaluation_valid": True,
-                "evidence_valid": True,
-            },
-        )()
-        inconclusive_case = type(
-            "CaseStub",
-            (),
-            {
-                "case_name": "case-03",
-                "matched_fail_triggers": (),
-                "checks_failed": (),
-                "failure_categories": (),
-                "recommended_smallest_fix": "",
-                "evaluation_valid": True,
-                "evidence_valid": False,
-            },
-        )()
-        self.assertTrue(
-            baseline_is_clean(
-                SkillEvaluation(
-                    skill="vgc-team-builder",
-                    average_score=80.0,
-                    cases=(clean_case,),
-                    failure_categories=(),
-                    matched_fail_triggers=(),
-                    summary="clean",
-                )
-            )
-        )
-        self.assertFalse(
-            baseline_is_clean(
-                SkillEvaluation(
-                    skill="vgc-team-builder",
-                    average_score=60.0,
-                    cases=(dirty_case,),
-                    failure_categories=(),
-                    matched_fail_triggers=(),
-                    summary="dirty",
-                    evidence_valid=True,
-                )
-            )
-        )
-        self.assertFalse(
-            baseline_is_clean(
-                SkillEvaluation(
-                    skill="vgc-team-builder",
-                    average_score=60.0,
-                    cases=(inconclusive_case,),
-                    failure_categories=(),
-                    matched_fail_triggers=(),
-                    summary="inconclusive",
-                    verification_state="inconclusive",
-                    evidence_valid=False,
-                )
-            )
-        )
-
-    def test_prompt_and_premium_estimates_match_branch_shape(self):
-        self.assertEqual(
-            estimate_prompt_count(
-                mode="review",
-                evaluated_case_count=1,
-                skipped_improvement=False,
-                candidate_evaluated=False,
-            ),
-            2,
-        )
-        self.assertEqual(
-            estimate_prompt_count(
-                mode="improve",
-                evaluated_case_count=1,
-                skipped_improvement=True,
-                candidate_evaluated=False,
-            ),
-            2,
-        )
-        self.assertEqual(
-            estimate_prompt_count(
-                mode="improve",
-                evaluated_case_count=1,
-                skipped_improvement=False,
-                candidate_evaluated=False,
-            ),
-            3,
-        )
-        self.assertEqual(
-            estimate_prompt_count(
-                mode="improve",
-                evaluated_case_count=1,
-                skipped_improvement=False,
-                candidate_evaluated=True,
-                confirmation_evaluated_case_count=3,
-            ),
-            11,
-        )
-        self.assertEqual(
-            estimate_premium_requests(
-                provider="github-token",
-                model="gpt-5.4",
-                prompt_count=5,
-            ),
-            5,
-        )
-        self.assertEqual(
-            estimate_premium_requests(
-                provider="github-token",
-                model="gpt-5.4-mini",
-                prompt_count=5,
-            ),
-            1.65,
-        )
-        self.assertEqual(
-            estimate_premium_requests(
-                provider="github-token",
-                model="GPT-5.4-MINI",
-                prompt_count=3,
-            ),
-            0.99,
-        )
-        self.assertIsNone(
-            estimate_premium_requests(
-                provider="byok-openai",
-                model="gpt-5.4",
-                prompt_count=5,
-            )
-        )
-
-    def test_improvement_prompt_requires_preserving_passing_checks(self):
-        weakest_case = type(
-            "CaseStub",
-            (),
-            {
-                "case_name": "case-04",
-                "overall_score": 43,
-                "recommended_smallest_fix": "verify non-Mega held items",
-                "checks_passed": (
-                    "uses `inference-heavy early read` if the minimum live source stack is incomplete",
-                ),
-                "checks_failed": (),
-            },
-        )()
-        baseline = type(
-            "BaselineStub",
-            (),
-            {
-                "summary": "Strong pass.",
-                "failure_categories": (),
-                "matched_fail_triggers": (),
-            },
-        )()
-        prompt = AUTORESEARCH_SCRIPT._build_improvement_prompt(
-            "vgc-team-builder",
-            baseline,
-            weakest_case,
-        )
-        self.assertIn("Preserve all currently passing checks", prompt)
-        self.assertIn("Currently passing checks:", prompt)
-        self.assertIn("do not upgrade an `inference-heavy early read`", prompt)
-
-    def test_candidate_outcome_rejected_only_for_failed_candidate(self):
-        pr_candidate, decision = AUTORESEARCH_SCRIPT._determine_candidate_outcome(
-            accepted_candidate=False,
-            open_pr=False,
-            confirmed=False,
-        )
-        self.assertFalse(pr_candidate)
-        self.assertEqual(decision, "rejected")
-
-    def test_candidate_outcome_accepts_without_pr_when_open_pr_disabled(self):
-        pr_candidate, decision = AUTORESEARCH_SCRIPT._determine_candidate_outcome(
-            accepted_candidate=True,
-            open_pr=False,
-            confirmed=False,
-        )
-        self.assertFalse(pr_candidate)
-        self.assertEqual(decision, "accepted_no_pr")
-
-    def test_candidate_outcome_opens_pr_when_enabled(self):
-        pr_candidate, decision = AUTORESEARCH_SCRIPT._determine_candidate_outcome(
-            accepted_candidate=True,
-            open_pr=True,
-            confirmed=False,
-        )
-        self.assertTrue(pr_candidate)
-        self.assertEqual(decision, "pr_opened")
-
-    def test_candidate_outcome_marks_confirmed_candidates_explicitly(self):
-        pr_candidate, decision = AUTORESEARCH_SCRIPT._determine_candidate_outcome(
-            accepted_candidate=True,
-            open_pr=False,
-            confirmed=True,
-        )
-        self.assertFalse(pr_candidate)
-        self.assertEqual(decision, "accepted_after_confirmation")
 
     def test_invalid_grading_payload_fails_closed(self):
         payload = _normalize_evaluation_payload(

@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 from pathlib import Path
 
-from autoresearch.config import DEFAULT_REPORT_ROOT, RunProfile, SKILL_CONFIGS, get_skill_config, parse_run_date
+from autoresearch.config import DEFAULT_REPORT_ROOT, SKILL_CONFIGS, get_skill_config, positive_int, parse_run_date
 from autoresearch.reporting import current_timestamp, reset_report_dir, write_json, write_run_status, write_summary
 from autoresearch.results import FullEvalResult, FullEvalSkillReport, aggregate_verification_state
 from autoresearch.standalone import run_standalone_eval
@@ -28,14 +29,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--model", default=None, help="Model override")
     parser.add_argument(
-        "--profile",
-        choices=("daily_sentinel", "manual"),
-        default="manual",
-        help="Run profile",
-    )
-    parser.add_argument(
         "--case-limit",
-        type=int,
+        type=positive_int,
         default=None,
         help="Limit evals to the first N cases for smoke testing",
     )
@@ -109,7 +104,6 @@ async def run_full_eval_suite(
     skill_names: tuple[str, ...],
     provider_name: str,
     model: str | None,
-    run_profile: RunProfile,
     case_limit: int | None,
     session_timeout: float,
     report_dir: Path,
@@ -135,7 +129,6 @@ async def run_full_eval_suite(
             config=config,
             provider_name=provider_name,
             model=model,
-            run_profile=run_profile,
             case_limit=case_limit,
             session_timeout=session_timeout,
             report_dir=skill_report_dir,
@@ -167,7 +160,6 @@ async def run_full_eval_suite(
         report_dir=report_dir.resolve().as_posix(),
         provider=provider_name,
         model=model,
-        run_profile=run_profile,
         summary=_suite_summary(
             requested=skill_names,
             completed=completed_skills,
@@ -211,11 +203,15 @@ async def main() -> int:
 
     try:
         skill_names = _resolve_skill_names(args.skills)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+    try:
         result = await run_full_eval_suite(
             skill_names=skill_names,
             provider_name=args.provider,
             model=args.model,
-            run_profile=args.profile,
             case_limit=args.case_limit,
             session_timeout=args.session_timeout,
             report_dir=report_dir,
@@ -232,7 +228,6 @@ async def main() -> int:
             report_dir=report_dir.resolve().as_posix(),
             provider=args.provider,
             model=args.model,
-            run_profile=args.profile,
             summary=f"{type(exc).__name__}: {exc}",
             requested_skills=(),
             completed_skills=(),

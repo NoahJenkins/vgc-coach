@@ -10,15 +10,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .config import REPO_ROOT, SkillConfig
+from .config import REPO_ROOT
 from .policy import make_permission_handler
 
 
-AUTORESEARCH_REQUIREMENTS_PATH = REPO_ROOT / "tools" / "requirements-autoresearch.txt"
-AUTORESEARCH_INSTALL_COMMAND = (
-    "python3 -m pip install -r "
-    f"{AUTORESEARCH_REQUIREMENTS_PATH.relative_to(REPO_ROOT).as_posix()}"
-)
+AUTORESEARCH_INSTALL_COMMAND = "python3 tools/dev_python.py tools/<script>.py <options>"
 
 _SUCCESS_EVENT_TYPES = {"session.idle", "session.task_complete"}
 _FAILURE_EVENT_TYPES = {"session.error", "session.shutdown"}
@@ -255,7 +251,7 @@ def get_copilot_sdk_preflight_error() -> str | None:
         return None
     return (
         "Missing local autoresearch dependency `github-copilot-sdk`. "
-        f"Install it with `{AUTORESEARCH_INSTALL_COMMAND}`."
+        f"Run with the pinned packages: `{AUTORESEARCH_INSTALL_COMMAND}`."
     )
 
 
@@ -366,73 +362,10 @@ async def run_session(
     attachments: list[dict[str, str]],
     provider_name: str,
     model: str | None,
-    allow_writes: bool,
-    allow_eval_tightening: bool,
-    run_profile: str,
     allow_live_research: bool,
-    config: SkillConfig | None,
     system_message: str,
     timeout: float = 900.0,
-    write_roots: tuple[Path, ...] | None = None,
-) -> CopilotRunResult:
-    try:
-        return await _run_session_once(
-            prompt=prompt,
-            attachments=attachments,
-            provider_name=provider_name,
-            model=model,
-            allow_writes=allow_writes,
-            allow_eval_tightening=allow_eval_tightening,
-            run_profile=run_profile,
-            allow_live_research=allow_live_research,
-            config=config,
-            system_message=system_message,
-            timeout=timeout,
-            write_roots=write_roots,
-        )
-    except Exception as exc:
-        fallback_model = model or os.environ.get("OPENAI_MODEL")
-        if (
-            provider_name == "github-token"
-            and os.environ.get("OPENAI_API_KEY")
-            and fallback_model
-            and _looks_like_auth_failure(exc)
-        ):
-            return await _run_session_once(
-                prompt=prompt,
-                attachments=attachments,
-                provider_name="byok-openai",
-                model=fallback_model,
-                allow_writes=allow_writes,
-                allow_eval_tightening=allow_eval_tightening,
-                run_profile=run_profile,
-                allow_live_research=allow_live_research,
-                config=config,
-                system_message=(
-                    f"{system_message}\n\n"
-                    "Note: this session fell back to the configured BYOK OpenAI provider because "
-                    "GitHub-token Copilot auth was unavailable."
-                ),
-                timeout=timeout,
-                write_roots=write_roots,
-            )
-        raise
-
-
-async def _run_session_once(
-    *,
-    prompt: str,
-    attachments: list[dict[str, str]],
-    provider_name: str,
-    model: str | None,
-    allow_writes: bool,
-    allow_eval_tightening: bool,
-    run_profile: str,
-    allow_live_research: bool,
-    config: SkillConfig | None,
-    system_message: str,
-    timeout: float,
-    write_roots: tuple[Path, ...] | None = None,
+    write_roots: tuple[Path, ...] = (),
 ) -> CopilotRunResult:
     recorder = SessionRecorder()
     effective_model = model or (os.environ.get("OPENAI_MODEL") if provider_name == "byok-openai" else None)
@@ -468,10 +401,6 @@ async def _run_session_once(
 
         session = await client.create_session(
             on_permission_request=make_permission_handler(
-                config=config,
-                allow_writes=allow_writes,
-                allow_eval_tightening=allow_eval_tightening,
-                run_profile=run_profile,
                 allow_live_research=allow_live_research,
                 recorder=recorder,
                 attachment_paths=tuple(
@@ -574,22 +503,6 @@ async def _abort_session_quietly(session: Any) -> None:
         await session.abort()
     except Exception:
         return
-
-
-def _looks_like_auth_failure(exc: Exception) -> bool:
-    message = str(exc).lower()
-    return any(
-        token in message
-        for token in (
-            "auth unavailable",
-            "authentication",
-            "not authenticated",
-            "unauthorized",
-            "forbidden",
-            "401",
-            "403",
-        )
-    )
 
 
 def _format_runtime_failure(

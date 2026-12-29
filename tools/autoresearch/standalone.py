@@ -15,7 +15,6 @@ async def run_standalone_eval(
     config: SkillConfig,
     provider_name: str,
     model: str | None,
-    run_profile: str,
     case_limit: int | None,
     session_timeout: float,
     report_dir: Path,
@@ -44,7 +43,6 @@ async def run_standalone_eval(
             report_dir=report_dir.resolve().as_posix(),
             provider=provider_name,
             model=model,
-            run_profile=run_profile,
             errors=(preflight_error,),
             install_hint=AUTORESEARCH_INSTALL_COMMAND,
         )
@@ -70,7 +68,6 @@ async def run_standalone_eval(
             provider_name=provider_name,
             model=model,
             output_dir=report_dir,
-            run_profile=run_profile,
             case_limit=case_limit,
             session_timeout=session_timeout,
         )
@@ -82,7 +79,6 @@ async def run_standalone_eval(
             report_dir=report_dir.resolve().as_posix(),
             provider=provider_name,
             model=model,
-            run_profile=run_profile,
         )
     except Exception as exc:
         finished_at = current_timestamp()
@@ -93,7 +89,6 @@ async def run_standalone_eval(
             report_dir=report_dir.resolve().as_posix(),
             provider=provider_name,
             model=model,
-            run_profile=run_profile,
             errors=(f"{type(exc).__name__}: {exc}",),
         )
 
