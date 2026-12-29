@@ -95,6 +95,10 @@ def build_validation_lanes(
                 "site bundle budget check",
                 (python_executable, "tools/check_site_bundle.py"),
             ),
+            ValidationStep(
+                "site header layout check",
+                (python_executable, "tools/check_site_header.py"),
+            ),
         ),
     )
     if scope == "core":

@@ -214,8 +214,9 @@ Depth is a hybrid of tonal layering and soft ambient shadows. Cards and sticky n
 
 ### Navigation
 
-- **Desktop:** Sticky header with brand mark, centered pill links, theme toggle, and repo CTA. Links use soft text by default and warm background on hover or focus.
-- **Mobile:** Menu collapses into a bordered rounded panel with one-column pill links, stronger backgrounds, and the repo link moved into the menu.
+- **Desktop (above 1360px):** Sticky one-row header with brand mark, centered pill links, theme toggle, and repo CTA. Links use soft text by default and warm background on hover or focus.
+- **Tablet and small laptop (761px to 1360px):** The links collapse behind a menu button, so the header stays one row. The menu opens as a bordered rounded panel with three columns of pill links and stronger backgrounds. The repo CTA stays in the header.
+- **Mobile (up to 760px):** The same menu with one column, and the repo link moved into it. Up to 430px, the theme toggle shows only its indicator.
 - **Theme Toggle:** Pill control with a small circular indicator. Dark mode shifts the indicator and changes its accent to olive.
 
 ### Signature Component

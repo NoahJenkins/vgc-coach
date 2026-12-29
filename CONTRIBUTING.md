@@ -41,6 +41,8 @@ node site/build.mjs
 python3 -m http.server 4173 --directory site/dist
 ```
 
+After a build, `python3 tools/check_site_header.py` measures the header in headless Chrome or Chromium at phone, tablet, and desktop widths. Set `CHROME_PATH` if it does not find your browser. Without a browser, the check is skipped locally and fails in CI.
+
 Page markup lives in `site/src/page.ts`, copy in `site/src/siteContent.ts`, and browser behavior in `site/src/site.js`.
 
 ## Repo Rules That Matter
@@ -62,7 +64,7 @@ Run the complete repository validation entrypoint before opening a pull request:
 python3 tools/validate.py
 ```
 
-The default scope runs every Python test, checks the rendered source registry, checks generated plugin drift, and builds the production site. For focused CI-equivalent runs, use `python3 tools/validate.py --scope core` or `python3 tools/validate.py --scope site`.
+The default scope runs every Python test, checks the rendered source registry, checks generated plugin drift, builds the production site, and measures its header. For focused CI-equivalent runs, use `python3 tools/validate.py --scope core` or `python3 tools/validate.py --scope site`.
 
 If your change affects skill behavior, validate it against the relevant fixed eval cases and rubric:
 

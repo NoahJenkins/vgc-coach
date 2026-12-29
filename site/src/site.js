@@ -27,7 +27,7 @@ themeToggle.addEventListener("click", () => {
   }
 });
 
-// Mobile navigation
+// Collapsed navigation (phones, tablets, and small laptops)
 const menuToggle = find(".header-menu-toggle");
 const navShell = find(".site-nav-shell");
 

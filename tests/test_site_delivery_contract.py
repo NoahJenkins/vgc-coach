@@ -44,19 +44,10 @@ class SiteDeliveryContractTests(unittest.TestCase):
             css,
             flags=re.DOTALL,
         )
-        wrapped_desktop_block = re.search(
-            r"@media \(max-width: 1180px\)\s*\{(.*?)\n\}",
-            css,
-            flags=re.DOTALL,
-        )
 
         self.assertIsNotNone(root_offset)
         self.assertGreaterEqual(float(root_offset.group(1).removesuffix("rem")), 9)
         self.assertIn("scroll-margin-top: var(--anchor-offset)", css)
-        self.assertIsNotNone(wrapped_desktop_block)
-        self.assertRegex(
-            wrapped_desktop_block.group(1), r"--anchor-offset:\s*1[01](?:\.\d+)?rem"
-        )
         self.assertIsNotNone(mobile_block)
         mobile_offset = re.search(
             r"--anchor-offset:\s*([\d.]+)rem", mobile_block.group(1)
