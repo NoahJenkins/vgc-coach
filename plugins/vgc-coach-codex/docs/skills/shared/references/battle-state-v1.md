@@ -9,7 +9,7 @@ formats.
 ## Canonical artifacts
 
 - Schema: `data/schemas/battle-state-v1.schema.json`
-- Current M-B example: `data/fixtures/battle-state-v1.example.json`
+- Example: `data/fixtures/battle-state-v1.example.json`
 - Local normalizer: `tools/ingest_battle_state.py`
 
 The schema identifier is
@@ -47,9 +47,12 @@ supported runtime.
 ## Normalize a record
 
 ```bash
-python3 tools/ingest_battle_state.py battle.json --pretty
-python3 tools/ingest_battle_state.py - --output normalized.json
+python3 <package root>/tools/ingest_battle_state.py battle.json --pretty
+python3 <package root>/tools/ingest_battle_state.py - --output normalized.json
 ```
+
+The package root is two levels above a skill folder. It is not the user's
+working directory.
 
 The command accepts one JSON document from an explicit file or standard input,
 validates the V1 contract, and emits deterministic JSON. Input is limited to

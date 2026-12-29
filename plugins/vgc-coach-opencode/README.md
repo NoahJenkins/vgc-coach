@@ -33,4 +33,4 @@ this plugin package so installs do not depend on repo-local symlinks.
 - The runtime-neutral battle contract lives at `data/schemas/battle-state-v1.schema.json`
 - The bounded local normalizer lives at `tools/ingest_battle_state.py`
 - The exact damage helper lives at `tools/browser_damage_calc.py`
-- Generated files should be refreshed with `python3 tools/build_plugins.py`
+- Generated files should be refreshed with `python3 tools/build_plugins.py build`

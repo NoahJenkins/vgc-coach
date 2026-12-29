@@ -3,7 +3,9 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -12,6 +14,7 @@ from unittest import mock
 
 
 MODULE_PATH = pathlib.Path(__file__).resolve().parents[1] / "tools" / "browser_damage_calc.py"
+APPLIED = json.dumps({"missed": []})
 
 
 def load_module():
@@ -71,6 +74,193 @@ class BrowserDamageCalcTests(unittest.TestCase):
         self.assertEqual(parsed["attSet"]["set"]["moves"][0], "Hurricane")
         self.assertEqual(parsed["defSet"]["name"], "Charizard")
         self.assertEqual(parsed["attSet"]["ruleset"], "champions")
+
+    def run_with_page(self, payload, *, applied=APPLIED, summary=None):
+        """Run the real backend; return the result and the commands it sent."""
+        summary = summary or "Damage: 145-171 (92.3 - 108.9%) Chance to KO: 50% chance to OHKO"
+        commands = []
+
+        def page(args, *, stdin=None):
+            commands.append(args)
+            if stdin is None:
+                return ""
+            return json.dumps({"summary": summary}) if stdin == self.module.EXTRACT_SCRIPT else applied
+
+        with mock.patch.object(self.module, "_run_agent_browser_command", side_effect=page):
+            return self.module.run_from_payload(payload), commands
+
+    def encoded_sets(self, result):
+        return self.module.decode_calc_url(result["assumptions_used"]["calc_url"])
+
+    def test_short_and_long_stat_names_reach_the_page(self):
+        payload = self.sample_request()
+        payload["attacker"]["evs"] = {"hp": 2, "SpA": 32, "spe": 32}
+        payload["attacker"]["ivs"] = {"at": 0}
+
+        result, _commands = self.run_with_page(payload)
+
+        sent = self.encoded_sets(result)["attSet"]["set"]
+        self.assertEqual(sent["evs"], {"hp": 2, "at": 0, "df": 0, "sa": 32, "sd": 0, "sp": 32})
+        self.assertEqual(sent["ivs"], {"hp": 31, "atk": 0, "def": 31, "spa": 31, "spd": 31, "spe": 31})
+
+    def test_requested_move_is_sent_first(self):
+        for moves in (["Scald", "Protect"], ["Scald", "hurricane", "Protect"], ["a", "b", "c", "d"]):
+            with self.subTest(moves=moves):
+                payload = self.sample_request()
+                payload["attacker"]["moves"] = moves
+
+                result, _commands = self.run_with_page(payload)
+
+                sent = self.encoded_sets(result)["attSet"]["set"]["moves"]
+                self.assertEqual((sent[0], len(sent)), ("Hurricane", 4))
+                self.assertEqual(result["assumptions_used"]["attacker"]["moves"], sent)
+                self.assertEqual([move.lower() for move in sent].count("hurricane"), 1)
+
+    def test_inputs_that_cannot_be_used_as_given_are_blocked_and_named(self):
+        def changed(*path, value):
+            payload = self.sample_request()
+            target = payload
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            return payload
+
+        def without(side, key):
+            payload = self.sample_request()
+            del payload[side][key]
+            return payload
+
+        cases = {
+            "field.reflect": changed("field", "reflect", value=True),
+            "critical_hit": changed("critical_hit", value=True),
+            "attacker.friend_guard": changed("attacker", "friend_guard", value=True),
+            "attacker.evs.attack": changed("attacker", "evs", value={"attack": 32}),
+            "attacker.evs.at": changed("attacker", "evs", value={"at": 1, "atk": 2}),
+            "attacker.evs.sp": changed("attacker", "evs", value={"sp": "32 SP"}),
+            "attacker.evs": changed("attacker", "evs", value="32 Atk"),
+            "attacker.boosts.spe": changed("attacker", "boosts", value={"spe": 1}),
+            "defender.level": changed("defender", "level", value="high"),
+            "defender.species": changed("defender", "species", value=["Charizard"]),
+            "defender.nature": without("defender", "nature"),
+            "attacker.ability": without("attacker", "ability"),
+            "attacker.item": without("attacker", "item"),
+            "defender.evs": without("defender", "evs"),
+            "calc_type": changed("calc_type", value="sped"),
+            "ruleset": changed("ruleset", value="gen9"),
+            "field.format": changed("field", "format", value="Triples"),
+            "field ": changed("field", value="Rain"),
+            "JSON object": ["not", "an", "object"],
+        }
+        for name, payload in cases.items():
+            with self.subTest(name):
+                result, commands = self.run_with_page(payload)
+
+                self.assertEqual(result["status"], "blocked")
+                self.assertIn(name, result["failure_reason"])
+                self.assertEqual(commands, [])
+
+    def test_absent_or_empty_optional_inputs_are_accepted(self):
+        payload = self.sample_request()
+        payload["field"] = None
+        payload["attacker"].update({"item": "", "level": None, "boosts": None})
+        del payload["calc_type"]
+
+        result, _commands = self.run_with_page(payload)
+
+        self.assertEqual(result["status"], "exact", result["failure_reason"])
+        self.assertEqual(result["assumptions_used"]["calc_type"], "damage")
+
+    def test_champions_cap_applies_to_every_spelling_of_the_ruleset(self):
+        for ruleset in (None, "Champions", "pokemon-champions"):
+            with self.subTest(ruleset=ruleset):
+                payload = self.sample_request()
+                payload["ruleset"] = ruleset
+                payload["attacker"]["evs"] = {"hp": 252, "atk": 252}
+
+                result, _commands = self.run_with_page(payload)
+
+                self.assertEqual(result["status"], "blocked")
+                self.assertIn("cap of 66", result["failure_reason"])
+
+    def test_assumptions_name_every_value_that_was_applied(self):
+        payload = self.sample_request()
+        payload["attacker"].update(
+            {"boosts": {"spa": 2}, "status": "Burned", "tera_type": "Fire", "terastallized": True}
+        )
+        payload["defender"].update({"current_hp_percent": 40, "ivs": {"atk": 0}})
+
+        result, _commands = self.run_with_page(payload)
+
+        attacker = result["assumptions_used"]["attacker"]
+        defender = result["assumptions_used"]["defender"]
+        self.assertEqual(attacker["boosts"]["spa"], 2)
+        self.assertEqual(
+            (attacker["status"], attacker["tera_type"], attacker["terastallized"]),
+            ("Burned", "Fire", True),
+        )
+        self.assertEqual((defender["current_hp_percent"], defender["ivs"]["atk"]), (40, 0))
+
+    def test_setting_that_the_page_did_not_take_downgrades_to_fallback(self):
+        result, _commands = self.run_with_page(
+            self.sample_request(), applied=json.dumps({"missed": ["weather Rain"]})
+        )
+
+        self.assertEqual(result["status"], "fallback")
+        self.assertIn("weather Rain", result["failure_reason"])
+
+    def test_labels_without_figures_downgrade_to_fallback(self):
+        result, _commands = self.run_with_page(
+            self.sample_request(), summary="Damage: Chance to KO:"
+        )
+
+        self.assertEqual(result["status"], "fallback")
+
+    def test_each_run_uses_and_closes_its_own_browser_session(self):
+        sessions = []
+        for _ in range(2):
+            _result, commands = self.run_with_page(self.sample_request())
+            self.assertEqual({command[0] for command in commands}, {"--session"})
+            self.assertEqual(len({command[1] for command in commands}), 1)
+            self.assertEqual(commands[-1][2:], ["close"])
+            sessions.append(commands[0][1])
+
+        self.assertNotEqual(*sessions)
+
+    def test_apply_script_reports_each_setting_the_page_lacks(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        payload = self.sample_request()
+        payload["field"].update({"weather": "rain", "terrain": "Lava"})
+        payload["attacker"].update({"status": "Burned", "boosts": {"spa": 2}})
+        script = self.module._build_apply_script(self.module.parse_request(payload))
+        # Only what the script uses: radios, and selects that reject unknown values.
+        page = """
+globalThis.Event = class {};
+const base = { dispatchEvent() {}, closest: () => null };
+const radio = (name, value) => ({ ...base, name, className: 'calc-trigger terrain-trigger',
+  value, checked: false, click() { this.checked = true; } });
+const radios = [radio('format', 'Doubles'), radio('weather', ''), radio('weather', 'Rain')];
+const select = (values) => ({ ...base, options: values.map((value) => ({ value })), current: values[0],
+  get value() { return this.current; },
+  set value(v) { this.current = values.includes(v) ? v : ''; } });
+const panel = () => {
+  const boosts = [0, 1, 2, 3].map(() => select(['0', '1', '2']));
+  const status = select(['Healthy', 'Poisoned']);
+  return { boosts, querySelectorAll: () => boosts,
+    querySelector: (query) => (query === 'select.status' ? status : null) };
+};
+const panels = [panel(), panel()];
+globalThis.document = { querySelectorAll: (query) => (query.startsWith('.panel') ? panels : radios) };
+"""
+        check = f"const out = {script}; console.log(out, panels[0].boosts[2].value, radios[2].checked);"
+        output = subprocess.run(
+            [node, "-e", page + check], capture_output=True, text=True, check=True
+        ).stdout
+
+        reported, boost, rain = output.rsplit(maxsplit=2)
+        self.assertEqual(json.loads(reported)["missed"], ["terrain Lava", "attacker status Burned"])
+        self.assertEqual((boost, rain), ("2", "true"))
 
     def test_missing_move_causes_blocked_result(self):
         payload = self.sample_request()
@@ -302,7 +492,7 @@ class BrowserDamageCalcTests(unittest.TestCase):
     def test_oversized_extracted_remote_text_returns_clear_fallback(self):
         request = self.module.parse_request(self.sample_request())
         oversized = json.dumps({"summary": "remote" * 100})
-        responses = iter(["", "", "", "", oversized, ""])
+        responses = iter(["", "", APPLIED, "", oversized, ""])
 
         with mock.patch.object(
             self.module,
@@ -321,7 +511,7 @@ class BrowserDamageCalcTests(unittest.TestCase):
 
     def _fallback_for_extracted(self, extracted):
         request = self.module.parse_request(self.sample_request())
-        responses = iter(["", "", "", "", extracted, ""])
+        responses = iter(["", "", APPLIED, "", extracted, ""])
 
         with mock.patch.object(
             self.module,
@@ -355,7 +545,7 @@ class BrowserDamageCalcTests(unittest.TestCase):
                 "summary": "Damage: 145-171 (92.3 - 108.9%) Chance to KO: 50% chance to OHKO"
             }
         )
-        responses = iter(["", "", "", "", extracted, ""])
+        responses = iter(["", "", APPLIED, "", extracted, ""])
 
         with mock.patch.object(
             self.module,

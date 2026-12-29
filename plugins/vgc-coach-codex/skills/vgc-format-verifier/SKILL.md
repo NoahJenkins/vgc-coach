@@ -34,7 +34,7 @@ Return these sections in order:
 
 ## Required behavior
 - Read [format-checklist](../../docs/skills/vgc-format-verifier/references/format-checklist.md) and [output-rubric](../../docs/skills/vgc-format-verifier/references/output-rubric.md) before finalizing.
-- Use `data/snapshots/` only as support or fallback, not as a replacement for live verification on freshness-sensitive requests.
+- Use the dated [legality note](../../docs/skills/shared/references/champions-reg-m-d-legality.md) only as support or fallback, not as a replacement for live verification on freshness-sensitive requests.
 - Use absolute dates when clarifying "current," "today," or "this regulation."
 - If the issue is source trust rather than format truth, pair the reasoning with `vgc-source-verifier`.
 - Do not treat usage sites as legality authorities or quietly roll forward with an unverified rules assumption.

@@ -111,27 +111,51 @@ class BuildPluginsTests(unittest.TestCase):
             self.assertEqual(len(issues), 1)
             self.assertIn(".agents/skills/", issues[0])
 
+    def load_installer(self):
+        installer_path = pathlib.Path(__file__).resolve().parents[1] / "tools" / "install_codex_plugin.py"
+        spec = importlib.util.spec_from_file_location("install_codex_plugin", installer_path)
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        installer.SOURCE_PLUGIN = self.built_root / "plugins" / "vgc-coach-codex"
+        return installer
+
     def test_codex_installer_copies_plugin_and_marketplace(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
 
-            installer_path = pathlib.Path(__file__).resolve().parents[1] / "tools" / "install_codex_plugin.py"
-            spec = importlib.util.spec_from_file_location("install_codex_plugin", installer_path)
-            installer = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = installer
-            spec.loader.exec_module(installer)
-
-            original_source = installer.SOURCE_PLUGIN
-            installer.SOURCE_PLUGIN = self.built_root / "plugins" / "vgc-coach-codex"
-            try:
-                destination = installer.install_plugin(home)
-            finally:
-                installer.SOURCE_PLUGIN = original_source
+            destination, _marketplace_name = self.load_installer().install_plugin(home)
 
             self.assertTrue((destination / ".codex-plugin" / "plugin.json").exists())
             marketplace = home / ".agents" / "plugins" / "marketplace.json"
             self.assertTrue(marketplace.exists())
             self.assertIn("./plugins/vgc-coach-codex", marketplace.read_text())
+
+    def test_codex_installer_keeps_the_rest_of_an_existing_marketplace(self):
+        installer = self.load_installer()
+        other = {"name": "other-tool", "source": {"source": "local", "path": "./plugins/other"}}
+        stale = {"name": "vgc-coach-codex", "category": "Old"}
+        existing = {"name": "mine", "owner": {"name": "me"}, "plugins": [stale, other]}
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp)
+            marketplace = home / ".agents" / "plugins" / "marketplace.json"
+            marketplace.parent.mkdir(parents=True)
+
+            marketplace.write_text(json.dumps(existing))
+            with mock.patch("sys.stdout") as stdout:
+                self.assertEqual(installer.main(["--home", str(home)]), 0)
+            written = json.loads(marketplace.read_text())
+            self.assertEqual((written["name"], written["owner"]), ("mine", {"name": "me"}))
+            self.assertEqual(written["plugins"][0], other)
+            self.assertEqual([p["name"] for p in written["plugins"]], ["other-tool", "vgc-coach-codex"])
+            self.assertEqual(written["plugins"][1]["category"], "Productivity")
+            printed = "".join(call.args[0] for call in stdout.write.call_args_list)
+            self.assertIn("codex plugin add vgc-coach-codex@mine", printed)
+
+            for unreadable in ("{", "[]", '{"name": "mine", "plugins": {}}'):
+                with self.subTest(unreadable), mock.patch("sys.stderr"):
+                    marketplace.write_text(unreadable)
+                    self.assertEqual(installer.main(["--home", str(home)]), 1)
+                    self.assertEqual(marketplace.read_text(), unreadable)
 
     def test_runtime_docs_reference_packaged_installs(self):
         repo_root = pathlib.Path(__file__).resolve().parents[1]
@@ -140,6 +164,7 @@ class BuildPluginsTests(unittest.TestCase):
         opencode_doc = (repo_root / "docs" / "runtime" / "opencode.md").read_text()
 
         self.assertIn("python3 tools/install_codex_plugin.py", codex_doc)
+        self.assertIn("codex plugin add vgc-coach-codex@vgc-coach", codex_doc)
         self.assertIn("claude plugin install vgc-coach-claude@vgc-coach", claude_doc)
         self.assertIn("vgc-coach-opencode@git+https://github.com/NoahJenkins/vgc-coach.git", opencode_doc)
 

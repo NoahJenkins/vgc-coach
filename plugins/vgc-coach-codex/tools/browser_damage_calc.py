@@ -16,6 +16,7 @@ from dataclasses import dataclass, field as dc_field
 import json
 import os
 import re
+import secrets
 import selectors
 import shutil
 import signal
@@ -32,8 +33,12 @@ DEFAULT_FORMAT = "Doubles"
 DEFAULT_TERRAIN = "None"
 DEFAULT_WEATHER = "None"
 SUPPORTED_EXACT_TYPES = {"damage", "ko", "survival"}
-STAT_ORDER = ("hp", "at", "df", "sa", "sd", "sp")
-IV_STAT_ORDER = ("hp", "atk", "def", "spa", "spd", "spe")
+# The page's short stat names, which its EV fields use, and the usual long ones.
+STATS = (("hp", "hp"), ("at", "atk"), ("df", "def"), ("sa", "spa"), ("sd", "spd"), ("sp", "spe"))
+RULESET_ALIASES = {"pokemon-champions": "champions"}
+FORMATS = {"singles": "Singles", "doubles": "Doubles"}
+REQUEST_KEYS = {"goal", "calc_type", "move", "attacker", "defender", "field", "notes", "ruleset"}
+FIELD_KEYS = {"format", "weather", "terrain"}
 AGENT_BROWSER_TIMEOUT_SECONDS = 30.0
 PROCESS_TERMINATE_GRACE_SECONDS = 1.0
 MAX_AGENT_BROWSER_STDOUT_BYTES = 1024 * 1024
@@ -49,40 +54,21 @@ class BrowserCalcError(RuntimeError):
 @dataclass
 class CalcSide:
     species: str
-    level: int = 50
-    ability: str = ""
-    item: str = ""
-    nature: str = "Hardy"
-    evs: dict[str, int] = dc_field(default_factory=dict)
-    ivs: dict[str, int] = dc_field(default_factory=dict)
-    moves: list[str] = dc_field(default_factory=list)
-    boosts: dict[str, int] = dc_field(default_factory=dict)
-    current_hp_percent: int | None = None
-    status: str = "Healthy"
-    tera_type: str = ""
-    terastallized: bool = False
+    level: int
+    ability: str
+    item: str
+    nature: str
+    evs: dict[str, int]
+    ivs: dict[str, int]
+    moves: list[str]
+    boosts: dict[str, int]
+    current_hp_percent: int | None
+    status: str
+    tera_type: str
+    terastallized: bool
 
-    def normalized_evs(self) -> dict[str, int]:
-        return {key: int(self.evs.get(key, 0)) for key in STAT_ORDER}
 
-    def normalized_ivs(self) -> dict[str, int]:
-        incoming = self.ivs or {}
-        return {
-            "hp": int(incoming.get("hp", 31)),
-            "atk": int(incoming.get("atk", incoming.get("at", 31))),
-            "def": int(incoming.get("def", incoming.get("df", 31))),
-            "spa": int(incoming.get("spa", incoming.get("sa", 31))),
-            "spd": int(incoming.get("spd", incoming.get("sd", 31))),
-            "spe": int(incoming.get("spe", incoming.get("sp", 31))),
-        }
-
-    def normalized_boosts(self) -> dict[str, int]:
-        return {
-            "atk": int(self.boosts.get("atk", self.boosts.get("at", 0))),
-            "def": int(self.boosts.get("def", self.boosts.get("df", 0))),
-            "spa": int(self.boosts.get("spa", self.boosts.get("sa", 0))),
-            "spd": int(self.boosts.get("spd", self.boosts.get("sd", 0))),
-        }
+SIDE_KEYS = {side_field.name for side_field in dataclasses.fields(CalcSide)}
 
 
 @dataclass
@@ -100,8 +86,9 @@ class CalcRequest:
     attacker: CalcSide
     defender: CalcSide
     field: FieldState = dc_field(default_factory=FieldState)
-    notes: list[str] = dc_field(default_factory=list)
     ruleset: str = DEFAULT_RULESET
+    # Inputs that cannot be used as given. Any of them blocks the calc.
+    problems: list[str] = dc_field(default_factory=list)
 
 
 @dataclass
@@ -118,69 +105,132 @@ class CalcResult:
         return dataclasses.asdict(self)
 
 
-def _normalize_calc_type(raw: str | None) -> str:
-    value = (raw or "").strip().lower()
-    if value in {"damage", "ko", "survival", "speed"}:
-        return value
-    return "damage"
-
-
-def _normalize_evs(raw: dict[str, Any] | None) -> dict[str, int]:
-    if not raw:
+def _object(value: Any, label: str, problems: list[str]) -> dict[str, Any]:
+    if value is None:
         return {}
-    normalized = {}
-    for key in STAT_ORDER:
-        normalized[key] = int(raw.get(key, 0))
-    return normalized
-
-
-def _normalize_ivs(raw: dict[str, Any] | None) -> dict[str, int]:
-    if not raw:
+    if not isinstance(value, dict):
+        problems.append(f"{label} must be a JSON object.")
         return {}
-    return {
-        "hp": int(raw.get("hp", 31)),
-        "atk": int(raw.get("atk", raw.get("at", 31))),
-        "def": int(raw.get("def", raw.get("df", 31))),
-        "spa": int(raw.get("spa", raw.get("sa", 31))),
-        "spd": int(raw.get("spd", raw.get("sd", 31))),
-        "spe": int(raw.get("spe", raw.get("sp", 31))),
-    }
+    return value
 
 
-def parse_side(payload: dict[str, Any], *, default_moves: list[str] | None = None) -> CalcSide:
+def _text(value: Any, label: str, problems: list[str], default: str = "") -> str:
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        problems.append(f"{label} must be text.")
+        return default
+    return value.strip() or default
+
+
+def _integer(value: Any, label: str, problems: list[str], default: int | None) -> int | None:
+    if value is None:
+        return default
+    try:
+        if isinstance(value, bool) or int(value) != float(value):
+            raise ValueError
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        problems.append(f"{label} must be a whole number.")
+        return default
+
+
+def _reject_unknown(payload: dict[str, Any], known: set[str], prefix: str, problems: list[str]) -> None:
+    """A dropped input, such as a screen, would make the result wrong but still exact."""
+    for key, value in payload.items():
+        if key not in known and value:
+            problems.append(f"{prefix}{key} is not supported by the exact calc.")
+
+
+def _stats(
+    raw: Any, label: str, problems: list[str], *, long_names: bool, default: int
+) -> dict[str, int]:
+    names = {alias: pair[long_names] for pair in STATS for alias in pair}
+    values = {pair[long_names]: default for pair in STATS}
+    seen = set()
+    for key, value in _object(raw, label, problems).items():
+        name = names.get(str(key).lower())
+        if name is None:
+            problems.append(f"{label}.{key} is not a stat; use hp, atk, def, spa, spd, or spe.")
+            continue
+        if name in seen:
+            problems.append(f"{label}.{key} is given twice under different names.")
+        seen.add(name)
+        values[name] = _integer(value, f"{label}.{key}", problems, default)
+    return values
+
+
+def _move_set(raw: Any, first: str, label: str, problems: list[str]) -> list[str]:
+    """Four moves with `first` in the first slot, whose damage the page reports."""
+    raw = raw or []
+    if not isinstance(raw, list) or not all(move is None or isinstance(move, str) for move in raw):
+        problems.append(f"{label} must be a list of move names.")
+        raw = []
+    others = [move for move in raw if move and move.strip().lower() != first.lower()]
+    return [first, *others, "Protect", "Protect", "Protect"][:4]
+
+
+def parse_side(raw: Any, label: str, problems: list[str], *, first_move: str) -> CalcSide:
+    payload = _object(raw, label, problems)
+    _reject_unknown(payload, SIDE_KEYS, f"{label}.", problems)
+    for key in ("nature", "ability"):
+        if not payload.get(key):
+            problems.append(f"{label}.{key} is required.")
+    if payload.get("evs") is None:
+        problems.append(f"{label}.evs is required.")
+    if payload.get("item") is None:
+        problems.append(f'{label}.item is required; use "" for no item.')
+    boosts = _stats(payload.get("boosts"), f"{label}.boosts", problems, long_names=True, default=0)
+    for stat in ("hp", "spe"):
+        if boosts.pop(stat):
+            problems.append(f"{label}.boosts.{stat} is not supported by the exact calc.")
+
+    def text(key: str, default: str = "") -> str:
+        return _text(payload.get(key), f"{label}.{key}", problems, default)
+
     return CalcSide(
-        species=(payload.get("species") or "").strip(),
-        level=int(payload.get("level", 50)),
-        ability=(payload.get("ability") or "").strip(),
-        item=(payload.get("item") or "").strip(),
-        nature=(payload.get("nature") or "Hardy").strip(),
-        evs=_normalize_evs(payload.get("evs")),
-        ivs=_normalize_ivs(payload.get("ivs")),
-        moves=[move for move in payload.get("moves", default_moves or []) if move],
-        boosts=payload.get("boosts", {}) or {},
-        current_hp_percent=payload.get("current_hp_percent"),
-        status=(payload.get("status") or "Healthy").strip(),
-        tera_type=(payload.get("tera_type") or "").strip(),
+        species=text("species"),
+        level=_integer(payload.get("level"), f"{label}.level", problems, 50),
+        ability=text("ability"),
+        item=text("item"),
+        nature=text("nature", "Hardy"),
+        evs=_stats(payload.get("evs"), f"{label}.evs", problems, long_names=False, default=0),
+        ivs=_stats(payload.get("ivs"), f"{label}.ivs", problems, long_names=True, default=31),
+        moves=_move_set(payload.get("moves"), first_move, f"{label}.moves", problems),
+        boosts=boosts,
+        current_hp_percent=_integer(
+            payload.get("current_hp_percent"), f"{label}.current_hp_percent", problems, None
+        ),
+        status=text("status", "Healthy"),
+        tera_type=text("tera_type"),
         terastallized=bool(payload.get("terastallized", False)),
     )
 
 
-def parse_request(payload: dict[str, Any]) -> CalcRequest:
-    move = (payload.get("move") or "").strip()
-    attacker_default_moves = [move] if move else []
+def parse_request(raw: Any) -> CalcRequest:
+    problems: list[str] = []
+    payload = _object(raw, "The request", problems)
+    _reject_unknown(payload, REQUEST_KEYS, "", problems)
+    field = _object(payload.get("field"), "field", problems)
+    _reject_unknown(field, FIELD_KEYS, "field.", problems)
+    move = _text(payload.get("move"), "move", problems)
+    battle_format = _text(field.get("format"), "field.format", problems, DEFAULT_FORMAT)
+    if battle_format.lower() not in FORMATS:
+        problems.append("field.format must be Singles or Doubles.")
+    ruleset = _text(payload.get("ruleset"), "ruleset", problems, DEFAULT_RULESET).lower()
     return CalcRequest(
-        goal=(payload.get("goal") or "").strip(),
-        calc_type=_normalize_calc_type(payload.get("calc_type")),
+        goal=_text(payload.get("goal"), "goal", problems),
+        calc_type=_text(payload.get("calc_type"), "calc_type", problems, "damage").lower(),
         move=move,
-        attacker=parse_side(payload.get("attacker", {}), default_moves=attacker_default_moves),
-        defender=parse_side(payload.get("defender", {}), default_moves=["Protect"]),
+        attacker=parse_side(payload.get("attacker"), "attacker", problems, first_move=move),
+        defender=parse_side(payload.get("defender"), "defender", problems, first_move="Protect"),
         field=FieldState(
-            format=(payload.get("field", {}).get("format") or DEFAULT_FORMAT).strip(),
-            weather=(payload.get("field", {}).get("weather") or DEFAULT_WEATHER).strip(),
-            terrain=(payload.get("field", {}).get("terrain") or DEFAULT_TERRAIN).strip(),
+            format=FORMATS.get(battle_format.lower(), battle_format),
+            weather=_text(field.get("weather"), "field.weather", problems, DEFAULT_WEATHER),
+            terrain=_text(field.get("terrain"), "field.terrain", problems, DEFAULT_TERRAIN),
         ),
-        notes=list(payload.get("notes", []) or []),
-        ruleset=(payload.get("ruleset") or DEFAULT_RULESET).strip(),
+        ruleset=RULESET_ALIASES.get(ruleset, ruleset),
+        problems=problems,
     )
 
 
@@ -189,39 +239,39 @@ def is_exact_eligible(request: CalcRequest) -> bool:
 
 
 def validation_errors(request: CalcRequest) -> list[str]:
-    errors = []
+    errors = list(request.problems)
     if request.calc_type not in SUPPORTED_EXACT_TYPES:
-        errors.append("Only damage, ko, and survival requests are eligible for exact browser execution.")
+        errors.append(
+            "Only damage, ko, and survival requests are eligible for exact browser execution, "
+            f"not calc_type {request.calc_type!r}."
+        )
     if not request.move:
         errors.append("A move is required for exact browser execution.")
     if not request.attacker.species or not request.defender.species:
         errors.append("Both attacker and defender species are required for exact browser execution.")
 
-    if request.ruleset == "champions":
-        for label, side in (("attacker", request.attacker), ("defender", request.defender)):
-            ev_total = sum(side.normalized_evs().values())
-            if ev_total > 66:
-                errors.append(f"The {label} stat-point total exceeds the Champions cap of 66.")
-            per_stat_over = [stat for stat, value in side.normalized_evs().items() if value > 32]
-            if per_stat_over:
-                errors.append(f"The {label} has Champions stat points above 32 in: {', '.join(per_stat_over)}.")
+    if request.ruleset != DEFAULT_RULESET:
+        errors.append(f"ruleset {request.ruleset!r} is not supported; only champions is.")
+    for label, side in (("attacker", request.attacker), ("defender", request.defender)):
+        if sum(side.evs.values()) > 66:
+            errors.append(f"The {label} stat-point total exceeds the Champions cap of 66.")
+        per_stat_over = [stat for stat, value in side.evs.items() if value > 32]
+        if per_stat_over:
+            errors.append(f"The {label} has Champions stat points above 32 in: {', '.join(per_stat_over)}.")
     return errors
 
 
 def _encode_set_payload(species: str, ruleset: str, side: CalcSide) -> str:
-    moves = list(side.moves[:4])
-    while len(moves) < 4:
-        moves.append("Protect")
     payload = {
         "name": species,
         "ruleset": ruleset,
         "set": {
             "ability": side.ability,
-            "evs": side.normalized_evs(),
+            "evs": side.evs,
             "item": side.item,
             "level": side.level,
-            "moves": moves,
-            "ivs": side.normalized_ivs(),
+            "moves": side.moves,
+            "ivs": side.ivs,
             "nature": side.nature,
         },
     }
@@ -275,22 +325,8 @@ def request_summary(request: CalcRequest) -> dict[str, Any]:
         "calc_type": request.calc_type,
         "goal": request.goal,
         "move": request.move,
-        "attacker": {
-            "species": request.attacker.species,
-            "level": request.attacker.level,
-            "ability": request.attacker.ability,
-            "item": request.attacker.item,
-            "nature": request.attacker.nature,
-            "evs": request.attacker.normalized_evs(),
-        },
-        "defender": {
-            "species": request.defender.species,
-            "level": request.defender.level,
-            "ability": request.defender.ability,
-            "item": request.defender.item,
-            "nature": request.defender.nature,
-            "evs": request.defender.normalized_evs(),
-        },
+        "attacker": dataclasses.asdict(request.attacker),
+        "defender": dataclasses.asdict(request.defender),
         "field": dataclasses.asdict(request.field),
         "ruleset": request.ruleset,
     }
@@ -317,7 +353,7 @@ def execute_exact_calc(
 
 
 def run_from_payload(
-    payload: dict[str, Any],
+    payload: Any,
     *,
     runner: Callable[[CalcRequest], CalcResult] | None = None,
 ) -> dict[str, Any]:
@@ -506,14 +542,14 @@ def _build_apply_script(request: CalcRequest) -> str:
         "weather": request.field.weather,
         "terrain": request.field.terrain,
         "attacker": {
-            "boosts": request.attacker.normalized_boosts(),
+            "boosts": request.attacker.boosts,
             "current_hp_percent": request.attacker.current_hp_percent,
             "status": request.attacker.status,
             "tera_type": request.attacker.tera_type,
             "terastallized": request.attacker.terastallized,
         },
         "defender": {
-            "boosts": request.defender.normalized_boosts(),
+            "boosts": request.defender.boosts,
             "current_hp_percent": request.defender.current_hp_percent,
             "status": request.defender.status,
             "tera_type": request.defender.tera_type,
@@ -524,56 +560,63 @@ def _build_apply_script(request: CalcRequest) -> str:
     return f"""
 (() => {{
   const payload = {js_payload};
+  // Every requested setting that the page did not take. The caller then falls back.
+  const missed = [];
+  const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
   function dispatch(el) {{
     el.dispatchEvent(new Event('input', {{ bubbles: true }}));
     el.dispatchEvent(new Event('change', {{ bubbles: true }}));
   }}
-  function clickRadio(name, value) {{
-    const radio = Array.from(document.querySelectorAll('input[type="radio"]')).find((el) => el.value === value && !el.closest('.panel.poke-info') && (!name || el.name === name || el.className.includes(name)));
+  function clickRadio(name, value, label) {{
+    const radio = Array.from(document.querySelectorAll('input[type="radio"]')).find((el) => same(el.value, value) && !el.closest('.panel.poke-info') && (!name || el.name === name || el.className.includes(name)));
     if (radio) {{
       radio.click();
       dispatch(radio);
     }}
+    if (radio ? !radio.checked : value !== '') missed.push(`${{label}} ${{value}}`);
   }}
-  function setPanel(panelIndex, side) {{
+  function setSelect(select, value, label, initial) {{
+    const option = select && Array.from(select.options).find((el) => same(el.value, value));
+    if (option) {{
+      select.value = option.value;
+      dispatch(select);
+    }}
+    if (option ? !same(select.value, value) : !same(value, initial)) missed.push(`${{label}} ${{value}}`);
+  }}
+  function setPanel(panelIndex, side, label) {{
     const panel = document.querySelectorAll('.panel.poke-info')[panelIndex];
-    if (!panel) return;
+    if (!panel) {{
+      missed.push(`${{label}} panel`);
+      return;
+    }}
     const boosts = Array.from(panel.querySelectorAll('select.boost'));
-    const mapping = [side.boosts.atk, side.boosts.def, side.boosts.spa, side.boosts.spd];
-    mapping.forEach((value, idx) => {{
-      if (boosts[idx] && Number.isFinite(value)) {{
-        boosts[idx].value = String(value);
-        dispatch(boosts[idx]);
-      }}
+    ['atk', 'def', 'spa', 'spd'].forEach((stat, idx) => {{
+      setSelect(boosts[idx], side.boosts[stat], `${{label}} ${{stat}} boost`, 0);
     }});
-    const hpPercent = panel.querySelector('input.percent-hp');
-    if (hpPercent && side.current_hp_percent !== null && side.current_hp_percent !== undefined) {{
-      hpPercent.value = String(side.current_hp_percent);
-      dispatch(hpPercent);
+    if (side.current_hp_percent !== null) {{
+      const hpPercent = panel.querySelector('input.percent-hp');
+      if (hpPercent) {{
+        hpPercent.value = String(side.current_hp_percent);
+        dispatch(hpPercent);
+      }}
+      if (!hpPercent || Number(hpPercent.value) !== side.current_hp_percent) missed.push(`${{label}} HP percent`);
     }}
-    const status = panel.querySelector('select.status');
-    if (status && side.status) {{
-      status.value = side.status;
-      dispatch(status);
-    }}
-    const teraType = panel.querySelector('select.teraType');
+    setSelect(panel.querySelector('select.status'), side.status, `${{label}} status`, 'Healthy');
+    if (side.tera_type) setSelect(panel.querySelector('select.teraType'), side.tera_type, `${{label}} Tera type`, '');
     const teraToggle = panel.querySelector('input.teraToggle');
-    if (teraType && side.tera_type) {{
-      teraType.value = side.tera_type;
-      dispatch(teraType);
-    }}
     if (teraToggle) {{
-      const shouldBeChecked = Boolean(side.terastallized);
-      if (teraToggle.checked !== shouldBeChecked) teraToggle.click();
+      if (teraToggle.checked !== side.terastallized) teraToggle.click();
       dispatch(teraToggle);
     }}
+    if (teraToggle ? teraToggle.checked !== side.terastallized : side.terastallized) missed.push(`${{label}} Terastallization`);
   }}
-  clickRadio('calc-trigger', payload.format === 'Singles' ? 'Singles' : 'Doubles');
-  clickRadio('calc-trigger', payload.weather === 'None' ? '' : payload.weather);
-  clickRadio('terrain-trigger', payload.terrain === 'None' ? '' : payload.terrain);
-  setPanel(0, payload.attacker);
-  setPanel(1, payload.defender);
-  return JSON.stringify({{ ok: true }});
+  const orEmpty = (value) => (same(value, 'None') ? '' : value);
+  clickRadio('calc-trigger', payload.format, 'format');
+  clickRadio('calc-trigger', orEmpty(payload.weather), 'weather');
+  clickRadio('terrain-trigger', orEmpty(payload.terrain), 'terrain');
+  setPanel(0, payload.attacker, 'attacker');
+  setPanel(1, payload.defender, 'defender');
+  return JSON.stringify({{ missed }});
 }})()
 """.strip()
 
@@ -588,35 +631,44 @@ EXTRACT_SCRIPT = r"""
 """.strip()
 
 
-def run_agent_browser_backend(request: CalcRequest) -> CalcResult:
-    url = build_calc_url(request)
-    try:
-        _run_agent_browser_command(["open", url])
-        _run_agent_browser_command(["wait", "--load", "networkidle"])
-        _run_agent_browser_command(["eval", "--stdin"], stdin=_build_apply_script(request))
-        _run_agent_browser_command(["wait", "800"])
-        extracted = _run_agent_browser_command(["eval", "--stdin"], stdin=EXTRACT_SCRIPT)
-    finally:
-        try:
-            _run_agent_browser_command(["close"])
-        except BrowserCalcError:
-            pass
-
-    if len(extracted.encode("utf-8")) > MAX_EXTRACTED_TEXT_BYTES:
+def _read_page_json(text: str) -> dict[str, Any]:
+    if len(text.encode("utf-8")) > MAX_EXTRACTED_TEXT_BYTES:
         raise BrowserCalcError(
             f"Extracted calc text exceeded the {MAX_EXTRACTED_TEXT_BYTES}-byte safety limit"
         )
-
     try:
-        parsed = json.loads(extracted)
+        parsed = json.loads(text)
         if isinstance(parsed, str):
             parsed = json.loads(parsed)
     except json.JSONDecodeError as exc:
         raise BrowserCalcError(f"Could not parse extracted calc result: {exc}") from exc
-
     if not isinstance(parsed, dict):
         raise BrowserCalcError("Extracted calc result was not an object")
+    return parsed
 
+
+def run_agent_browser_backend(request: CalcRequest) -> CalcResult:
+    url = build_calc_url(request)
+    # Without a session name, calcs that run at the same time share one page.
+    session = ["--session", f"vgc-coach-{secrets.token_hex(8)}"]
+    try:
+        _run_agent_browser_command([*session, "open", url])
+        _run_agent_browser_command([*session, "wait", "--load", "networkidle"])
+        applied = _run_agent_browser_command(
+            [*session, "eval", "--stdin"], stdin=_build_apply_script(request)
+        )
+        _run_agent_browser_command([*session, "wait", "800"])
+        extracted = _run_agent_browser_command([*session, "eval", "--stdin"], stdin=EXTRACT_SCRIPT)
+    finally:
+        try:
+            _run_agent_browser_command([*session, "close"])
+        except BrowserCalcError:
+            pass
+
+    missed = _read_page_json(applied).get("missed")
+    if missed != []:
+        raise BrowserCalcError(f"The calc page did not apply: {missed}")
+    parsed = _read_page_json(extracted)
     if parsed.get("error"):
         raise BrowserCalcError(parsed["error"])
 
@@ -628,7 +680,7 @@ def run_agent_browser_backend(request: CalcRequest) -> CalcResult:
             f"Extracted calc text exceeded the {MAX_EXTRACTED_TEXT_BYTES}-byte safety limit"
         )
     match = re.search(r"Damage:\s*(.*?)\s*Chance to KO:\s*(.*)$", summary)
-    if match:
+    if match and re.search(r"\d", match.group(1)):
         parsed["damage"] = match.group(1).strip()
         parsed["ko_chance"] = match.group(2).strip()
     else:
