@@ -26,7 +26,7 @@ For larger direction changes, open an issue or discussion first so the repo cont
 
 ## Local Development Setup
 
-No setup is needed. `python3 tools/validate.py` uses the current interpreter if it has the pinned packages. If not, it builds one environment in `~/.cache/vgc-coach/`, which every checkout and worktree then shares. Do not create an environment for each checkout.
+No setup is needed beyond the [prerequisites](./README.md#prerequisites). On macOS, make sure that `python3 --version` shows 3.11 or newer: the built-in one is too old. `python3 tools/validate.py` uses the current interpreter if it has the pinned packages. If not, it builds one environment in `~/.cache/vgc-coach/`, which every checkout and worktree then shares. Do not create an environment for each checkout.
 
 To run something else with the same packages, such as one test module or a local eval:
 
@@ -41,7 +41,7 @@ node site/build.mjs
 python3 -m http.server 4173 --directory site/dist
 ```
 
-After a build, `python3 tools/check_site_header.py` measures the header in headless Chrome or Chromium at phone, tablet, and desktop widths. Set `CHROME_PATH` if it does not find your browser. Without a browser, the check is skipped locally and fails in CI.
+After a build, `python3 tools/check_site_header.py` measures the header in headless Chrome or Chromium at phone, tablet, and desktop widths. Set `CHROME_PATH` if it does not find your browser; on macOS, use the program inside the app, such as `/Applications/Chromium.app/Contents/MacOS/Chromium`. Without a browser, the check is skipped locally and fails in CI.
 
 Page markup lives in `site/src/page.ts`, copy in `site/src/siteContent.ts`, and browser behavior in `site/src/site.js`. The starting theme and the menu button are in `site/public/theme.js`, which runs before the first paint.
 

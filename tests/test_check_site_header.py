@@ -56,6 +56,24 @@ class SiteHeaderCheckTests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("- 320px light: too tall", output)
 
+    def test_finds_the_playwright_browser_on_linux_and_macos(self):
+        for cache in (".cache", "Library/Caches"):
+            with self.subTest(cache), tempfile.TemporaryDirectory() as home:
+                browser = Path(home, cache, "ms-playwright/chromium_headless_shell-1/x/chrome-headless-shell")
+                browser.parent.mkdir(parents=True)
+                browser.touch()
+                with mock.patch.dict("os.environ", {"HOME": home, "PATH": ""}, clear=True):
+                    self.assertEqual(self.module.find_browser(), str(browser))
+
+    def test_does_not_wait_for_the_macos_keychain(self):
+        with (
+            mock.patch.object(self.module, "TIMEOUT_SECONDS", 0),
+            mock.patch.object(self.module.subprocess, "Popen") as popen,
+            tempfile.TemporaryDirectory() as dist,
+        ):
+            self.module.measure("chrome", Path(dist))
+        self.assertIn("--use-mock-keychain", popen.call_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main()
