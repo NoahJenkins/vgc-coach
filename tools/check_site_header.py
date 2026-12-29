@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fail when the built site's header does not fit at a supported screen width.
 
-Loads site/dist in headless Chrome or Chromium, once for each width and theme.
+Loads site/dist in headless Chrome or Chromium, for each width and theme, with a
+classic scrollbar and without one, and also with scripts turned off.
 Set CHROME_PATH to choose the browser.
 """
 
@@ -24,7 +25,7 @@ TIMEOUT_SECONDS = 90
 
 # Common screens, and both sides of each width where the header changes.
 WIDTHS = (
-    320, 350, 351, 360, 375, 390, 412, 430, 431, 560, 760,
+    320, 356, 357, 360, 375, 390, 412, 430, 431, 560, 760,
     761, 768, 820, 900, 960, 1024, 1180, 1280, 1360,
     1361, 1440,
 )  # fmt: skip
@@ -33,20 +34,46 @@ HARNESS = """<!doctype html><meta charset="utf-8"><body><script type="module">
 const WIDTHS = __WIDTHS__;
 const problems = [];
 
-async function check(width, theme) {
+async function openPage(width, scripts) {
   const frame = document.createElement("iframe");
   // A short screen also shows whether the whole open menu can be reached.
   frame.style.cssText = `width:${width}px;height:400px;border:0`;
+  if (!scripts) frame.sandbox = "allow-same-origin";
   frame.src = "/index.html";
   await new Promise((resolve) => {
     frame.onload = resolve;
     document.body.append(frame);
   });
+  await frame.contentDocument.fonts.ready;
+  return frame;
+}
+
+const shown = (element) => element.getClientRects().length > 0;
+
+async function checkWithoutScripts(width) {
+  const frame = await openPage(width, false);
   const doc = frame.contentDocument;
-  await doc.fonts.ready;
+  const fail = (text) => problems.push(`${width}px without scripts: ${text}`);
+  if (doc.documentElement.dataset.theme) fail("the page scripts ran");
+  if (shown(doc.querySelector(".header-menu-toggle"))) fail("a menu button that does nothing is visible");
+  for (const link of doc.querySelectorAll(".site-nav a:not(.site-nav-link-external)")) {
+    if (!shown(link)) fail(`${link.textContent.trim()} is hidden`);
+  }
+  if (doc.documentElement.scrollWidth > doc.documentElement.clientWidth) fail("the page scrolls sideways");
+  frame.remove();
+}
+
+async function check(width, theme, scrollbar) {
+  const frame = await openPage(width, true);
+  const doc = frame.contentDocument;
+  // A styled scrollbar takes up room on every system. 17px is the width on Windows.
+  const style = doc.createElement("style");
+  style.textContent = `::-webkit-scrollbar { width: ${scrollbar}px }`;
+  doc.head.append(style);
   const find = (selector) => doc.querySelector(selector);
-  const shown = (element) => element.getClientRects().length > 0;
-  const fail = (text) => problems.push(`${width}px ${theme}: ${text}`);
+  const fail = (text) => problems.push(`${width}px ${theme}, ${scrollbar}px scrollbar: ${text}`);
+  const room = doc.documentElement.clientWidth;
+  if (room !== width - scrollbar) fail(`the page has ${room}px of room, so the scrollbar is wrong`);
   const header = find(".site-header");
   const menuButton = find(".header-menu-toggle");
   const themeToggle = find(".theme-toggle");
@@ -79,7 +106,7 @@ async function check(width, theme) {
         fail(`${state}: ${label} and ${next.label} are ${Math.round(next.box.left - box.right)}px apart`);
       }
     });
-    if (doc.documentElement.scrollWidth > width) fail(`${state}: the page scrolls sideways`);
+    if (doc.documentElement.scrollWidth > room) fail(`${state}: the page scrolls sideways`);
   }
 
   function checkReachable(element) {
@@ -116,8 +143,11 @@ async function check(width, theme) {
 
 try {
   for (const theme of ["light", "dark"]) {
-    for (const width of WIDTHS) await check(width, theme);
+    for (const width of WIDTHS) {
+      for (const scrollbar of [0, 17]) await check(width, theme, scrollbar);
+    }
   }
+  for (const width of WIDTHS) await checkWithoutScripts(width);
 } catch (error) {
   problems.push(`the check stopped: ${error.stack}`);
 }
@@ -173,7 +203,7 @@ def measure(browser: str, dist: Path) -> list[str]:
         # The browser opens only this local page, and its sandbox does not start on every CI host.
         process = subprocess.Popen(
             [
-                browser, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+                browser, "--headless", "--no-sandbox", "--disable-gpu",
                 "--no-first-run", f"--user-data-dir={profile}", "--window-size=1600,900",
                 "--remote-debugging-port=0", f"http://127.0.0.1:{server.server_port}/check",
             ],
@@ -208,7 +238,8 @@ def main(repo_root: Path = REPO_ROOT) -> int:
         for problem in problems:
             print(f"- {problem}")
         return 1
-    print(f"Header fits at {len(WIDTHS)} widths from {WIDTHS[0]} to {WIDTHS[-1]}px, light and dark.")
+    print(f"Header fits at {len(WIDTHS)} widths from {WIDTHS[0]} to {WIDTHS[-1]}px, light and dark, "
+          "with and without a scrollbar, and its links stay visible without scripts.")
     return 0
 
 

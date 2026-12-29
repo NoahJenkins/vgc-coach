@@ -177,7 +177,6 @@ html {
 
 body {
   margin: 0;
-  min-width: 320px;
   min-height: 100vh;
   background: var(--body-bg);
   background-size: 84px 84px, 84px 84px, auto;
@@ -1654,7 +1653,9 @@ pre {
   }
 }
 
-/* The full menu needs about 1335px, plus room for a scrollbar. */
+/* The full menu needs about 1335px, plus room for a scrollbar.
+   data-menu is set only while the menu button works (see theme.js). Without it,
+   the links stay visible below the row. */
 @media (max-width: 1360px) {
   .site-header {
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -1666,23 +1667,35 @@ pre {
   }
 
   .header-actions {
-    grid-area: 1 / 2;
+    grid-area: 1 / 2 / auto / -1;
   }
 
   .header-menu-toggle {
-    display: inline-flex;
     grid-area: 1 / 3;
     min-width: 7rem;
   }
 
   .site-nav-shell {
-    display: none;
+    display: block;
     width: 100%;
     grid-area: 2 / 1 / auto / -1;
   }
 
-  .site-nav-shell[data-open="true"] {
-    display: block;
+  :root:not([data-menu]) .site-header {
+    position: relative;
+    top: 0;
+  }
+
+  :root[data-menu] .header-actions {
+    grid-column-end: 3;
+  }
+
+  :root[data-menu] .header-menu-toggle {
+    display: inline-flex;
+  }
+
+  :root[data-menu] .site-nav-shell[data-open="false"] {
+    display: none;
   }
 
   .site-nav {
@@ -1981,7 +1994,11 @@ pre {
   }
 
   .brand {
-    gap: 0.6rem;
+    gap: 0.5rem;
+  }
+
+  .theme-toggle {
+    padding-inline: 0.7rem;
   }
 
   .theme-toggle-label {
@@ -1990,13 +2007,19 @@ pre {
 
   .header-menu-toggle {
     gap: 0.5rem;
-    padding-inline: 0.8rem;
+    padding-inline: 0.7rem;
   }
 }
 
-@media (max-width: 350px) {
+@media (max-width: 356px) {
+  .brand-mark {
+    inline-size: 2.6rem;
+    block-size: 2.6rem;
+    font-size: 0.86rem;
+  }
+
   .header-menu-toggle {
-    padding-inline: 0.6rem;
+    padding-inline: 0.5rem;
   }
 
   .header-menu-toggle-icon {

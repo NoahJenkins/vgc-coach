@@ -45,6 +45,7 @@ navShell.addEventListener("click", (event) => {
     setMenuOpen(false);
   }
 });
+root.dataset.menu = "ready";
 
 // Coaching examples
 const tabs = findAll(".example-tab");
