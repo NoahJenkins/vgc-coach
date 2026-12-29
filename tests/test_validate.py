@@ -56,7 +56,11 @@ class ValidateTests(unittest.TestCase):
             site,
             [
                 [("py tools/generate_site_trust_data.py check", ".")],
-                [("node build.mjs", "site"), ("py tools/check_site_bundle.py", ".")],
+                [
+                    ("node build.mjs", "site"),
+                    ("py tools/check_site_bundle.py", "."),
+                    ("py tools/check_site_header.py", "."),
+                ],
             ],
         )
         self.assertEqual(everything, [*core, *site])

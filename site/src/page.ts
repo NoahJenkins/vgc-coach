@@ -36,6 +36,19 @@ export function renderPage(now = Date.now()): string {
           <span>Open-source skill workspace</span>
         </span>
       </a>
+      <button
+        class="button button-ghost header-menu-toggle"
+        type="button"
+        aria-controls="primary-navigation"
+        aria-expanded="false"
+      >
+        <span class="header-menu-toggle-icon" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+        </span>
+        <span data-menu-label>Menu</span>
+      </button>
       <div
         class="site-nav-shell"
         data-open="false"
@@ -76,19 +89,6 @@ export function renderPage(now = Date.now()): string {
         >
           View Repo
         </a>
-        <button
-          class="button button-ghost header-menu-toggle"
-          type="button"
-          aria-controls="primary-navigation"
-          aria-expanded="false"
-        >
-          <span class="header-menu-toggle-icon" aria-hidden="true">
-            <span></span>
-            <span></span>
-            <span></span>
-          </span>
-          <span data-menu-label>Menu</span>
-        </button>
       </div>
     </header>
 

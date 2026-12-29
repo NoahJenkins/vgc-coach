@@ -162,16 +162,24 @@
     ],
     "breakpoints": [
       {
+        "name": "menu-collapse",
+        "value": "1360px"
+      },
+      {
         "name": "wide-collapse",
         "value": "1180px"
       },
       {
-        "name": "mobile-nav",
+        "name": "mobile-layout",
         "value": "760px"
       },
       {
-        "name": "compact-header",
+        "name": "small-type",
         "value": "560px"
+      },
+      {
+        "name": "compact-header",
+        "value": "430px"
       }
     ]
   },
