@@ -365,7 +365,6 @@ class DrafterScopeTests(unittest.TestCase):
             "data/fixtures/battle-state-v1.example.json",
             "skills/vgc-team-builder/SKILL.md",
             ".opencode/skills/opencode-vgc-team-audit/SKILL.md",
-            "tests/test_ingest_battle_state.py",
         )
         denied = (
             "tests/test_format_freshness.py",
@@ -377,11 +376,22 @@ class DrafterScopeTests(unittest.TestCase):
             "site/src/generated/trustData.ts",
             "tools/regulation_watch.py",
             ".github/workflows/regulation-watch.yml",
+            "tests/test_ingest_battle_state.py",
             "tests/test_regulation_watch.py",
         )
 
         self.assertEqual(self.module.out_of_scope_paths(list(allowed), roots), [])
         self.assertEqual(self.module.out_of_scope_paths(list(denied), roots), list(denied))
+
+    def test_write_scope_and_instructions_exclude_code(self):
+        roots = self.module.allowed_write_roots()
+
+        self.assertFalse(
+            self.module.is_path_within_roots("tests/test_ingest_battle_state.py", roots)
+        )
+        self.assertEqual([root for root in roots if root.suffix == ".py"], [])
+        self.assertIn("Do not edit tests.", self.module.SYSTEM_MESSAGE)
+        self.assertNotIn("tests/", (REPO_ROOT / self.module.RUNBOOK_PATH).read_text())
 
     def test_prompt_lists_changes_and_evidence(self):
         prompt = self.module.build_prompt(
