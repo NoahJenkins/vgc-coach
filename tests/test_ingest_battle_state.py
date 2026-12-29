@@ -13,6 +13,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CLI_PATH = REPO_ROOT / "tools" / "ingest_battle_state.py"
 SCHEMA_PATH = REPO_ROOT / "data" / "schemas" / "battle-state-v1.schema.json"
 EXAMPLE_PATH = REPO_ROOT / "data" / "fixtures" / "battle-state-v1.example.json"
+SNAPSHOT_ROOT = REPO_ROOT / "data" / "snapshots"
+
+
+def current_regulation_id() -> str:
+    snapshots = [json.loads(path.read_text()) for path in SNAPSHOT_ROOT.glob("*.json")]
+    [current] = [item for item in snapshots if item.get("temporal_status") == "current"]
+    return current["format"]["regulation_id"]
 
 
 def minimal_document() -> dict:
@@ -125,7 +132,9 @@ class BattleStateIngestionTests(unittest.TestCase):
         self.assertEqual(first.stdout, second.stdout)
         decoded = json.loads(first.stdout)
         self.assertEqual(decoded["schema_version"], "battle-state-v1")
-        self.assertEqual(decoded["format_provenance"]["regulation_id"], "regulation-m-d")
+        self.assertEqual(
+            decoded["format_provenance"]["regulation_id"], current_regulation_id()
+        )
         self.assertEqual(decoded["outcome"]["winner"], "self")
         self.assertEqual(
             decoded["teams"]["self"]["active"],

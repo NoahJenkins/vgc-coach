@@ -387,7 +387,6 @@ class FormatFreshnessTests(unittest.TestCase):
                     "docs/evals/meta-research-live-checklist.md",
                     "tools/check_format_freshness.py",
                     "tests/test_format_freshness.py",
-                    "tests/test_ingest_battle_state.py",
                     # Scanned by _iter_designations() though not named in step 2.
                     "data/fixtures/replay.example.json",
                     "data/fixtures/nested/opponent.example.json",
