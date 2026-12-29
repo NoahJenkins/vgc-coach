@@ -236,7 +236,7 @@ export const runtimes: Runtime[] = [
     name: "Codex",
     summary: "Primary AI tool for this repo.",
     notes:
-      "Build and install the generated Codex plugin package with two commands, then restart Codex. The coaching tools are available immediately after.",
+      "Build and install the generated Codex plugin package with three commands, then restart Codex. If you already have a personal Codex marketplace, use the codex plugin add command that the installer prints.",
     href: `${blobUrl}/docs/runtime/codex.md`,
   },
   {
@@ -265,7 +265,7 @@ export const principles = [
 export const runtimeInstalls: RuntimeInstall[] = [
   {
     name: "Codex",
-    code: "git clone https://github.com/NoahJenkins/vgc-coach.git\ncd vgc-coach\npython3 tools/build_plugins.py build\npython3 tools/install_codex_plugin.py",
+    code: "git clone https://github.com/NoahJenkins/vgc-coach.git\ncd vgc-coach\npython3 tools/build_plugins.py build\npython3 tools/install_codex_plugin.py\ncodex plugin add vgc-coach-codex@vgc-coach",
   },
   {
     name: "Claude Code",
