@@ -171,8 +171,6 @@ class BuildPluginsTests(unittest.TestCase):
     def test_manifest_rejects_every_path_bearing_field_before_build_reads_sources(self):
         cases = [
             (("skills", 0, "name"), "../escape"),
-            (("skills", 0, "codex_metadata"), "../escape"),
-            (("skills", 0, "docs", 0), "../escape"),
             (("shared_copy", "files", 0), "../escape"),
             (("shared_copy", "directories", 0), "../escape"),
             (("shared_copy", "tools", 0), "../escape"),

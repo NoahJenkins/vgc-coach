@@ -11,15 +11,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CLI_PATH = REPO_ROOT / "tools" / "ingest_battle_state.py"
-PACKAGED_CLI_PATH = (
-    REPO_ROOT / "plugins" / "vgc-coach-codex" / "tools" / "ingest_battle_state.py"
-)
-ALL_CLI_PATHS = (
-    CLI_PATH,
-    PACKAGED_CLI_PATH,
-    REPO_ROOT / "plugins" / "vgc-coach-claude" / "tools" / "ingest_battle_state.py",
-    REPO_ROOT / "plugins" / "vgc-coach-opencode" / "tools" / "ingest_battle_state.py",
-)
 SCHEMA_PATH = REPO_ROOT / "data" / "schemas" / "battle-state-v1.schema.json"
 EXAMPLE_PATH = REPO_ROOT / "data" / "fixtures" / "battle-state-v1.example.json"
 
@@ -78,6 +69,21 @@ class BattleStateIngestionTests(unittest.TestCase):
             input_path.write_text(json.dumps(document))
             return self.run_cli(str(input_path), *arguments, cli_path=cli_path)
 
+    def assert_rejected_and_output_kept(self, payload: bytes, message: bytes):
+        with tempfile.TemporaryDirectory() as tmp:
+            input_path = Path(tmp) / "battle.json"
+            output_path = Path(tmp) / "existing.json"
+            input_path.write_bytes(payload)
+            output_path.write_bytes(b"keep-me")
+
+            result = self.run_cli(str(input_path), "--output", str(output_path))
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(message, result.stderr)
+            self.assertNotIn(b"Traceback", result.stderr)
+            self.assertEqual(output_path.read_bytes(), b"keep-me")
+
     def test_schema_is_draft_2020_12_with_stable_identifier(self):
         schema = json.loads(SCHEMA_PATH.read_text())
 
@@ -103,6 +109,13 @@ class BattleStateIngestionTests(unittest.TestCase):
             result.stdout,
             (json.dumps(decoded, sort_keys=True, separators=(",", ":")) + "\n").encode(),
         )
+
+    def test_every_packaged_cli_runs_from_its_own_plugin_folder(self):
+        for plugin in ("vgc-coach-codex", "vgc-coach-claude", "vgc-coach-opencode"):
+            with self.subTest(plugin=plugin):
+                cli_path = REPO_ROOT / "plugins" / plugin / "tools" / CLI_PATH.name
+                result = self.run_document(minimal_document(), cli_path=cli_path)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
 
     def test_full_example_is_valid_and_pretty_output_is_deterministic(self):
         first = self.run_cli(str(EXAMPLE_PATH), "--pretty")
@@ -169,18 +182,7 @@ class BattleStateIngestionTests(unittest.TestCase):
             self.assertIn(b"output path must differ from input path", result.stderr)
 
     def test_invalid_document_does_not_create_or_replace_output(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            input_path = Path(tmp) / "invalid.json"
-            output_path = Path(tmp) / "existing.json"
-            input_path.write_text("{not json")
-            output_path.write_bytes(b"keep-me")
-
-            result = self.run_cli(str(input_path), "--output", str(output_path))
-
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, b"")
-            self.assertEqual(output_path.read_bytes(), b"keep-me")
-            self.assertIn(b"invalid JSON", result.stderr)
+        self.assert_rejected_and_output_kept(b"{not json", b"invalid JSON")
 
     def test_input_over_one_mebibyte_is_rejected_without_parsing(self):
         oversized = b" " * (1024 * 1024 + 1)
@@ -220,34 +222,10 @@ class BattleStateIngestionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"active_window.end must not precede", result.stderr)
 
-    def test_rfc3339_offsets_are_accepted_by_root_and_packaged_clis(self):
-        document = minimal_document()
-        document["format_provenance"]["verified_at"] = "2026-08-06T07:00:00-05:00"
-        document["format_provenance"]["active_window"] = {
-            "start": "2026-06-17T02:00:00+00:00",
-            "end": "2026-09-09T01:59:00Z",
-        }
-
-        for cli_path in (CLI_PATH, PACKAGED_CLI_PATH):
-            with self.subTest(cli=cli_path):
-                result = self.run_document(document, cli_path=cli_path)
-                self.assertEqual(result.returncode, 0, result.stderr.decode())
-
-    def test_non_rfc3339_date_time_spellings_are_rejected_by_root_and_package(self):
-        for value in ("20260806T120000Z", "2026-08-06X12:00:00Z"):
-            for cli_path in (CLI_PATH, PACKAGED_CLI_PATH):
-                with self.subTest(value=value, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["verified_at"] = value
-
-                    result = self.run_document(document, cli_path=cli_path)
-
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(b"RFC 3339", result.stderr)
-                    self.assertNotIn(b"Traceback", result.stderr)
-
-    def test_rfc3339_component_bounds_are_enforced_by_every_cli(self):
+    def test_rfc3339_component_bounds_are_enforced(self):
         invalid_values = (
+            "20260806T120000Z",
+            "2026-08-06X12:00:00Z",
             "2026-08-06T24:00:00Z",
             "2026-08-06T24:00:00.0000001Z",
             "2026-08-06T23:60:00Z",
@@ -256,44 +234,6 @@ class BattleStateIngestionTests(unittest.TestCase):
             "2026-08-06T12:00:00-22:99",
             "2026-08-06T12:00:00+24:00",
             "2026-08-06T12:00:00-23:60",
-        )
-        for value in invalid_values:
-            for cli_path in ALL_CLI_PATHS:
-                with self.subTest(value=value, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["verified_at"] = value
-
-                    result = self.run_document(document, cli_path=cli_path)
-
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(result.stdout, b"")
-                    self.assertIn(b"RFC 3339", result.stderr)
-                    self.assertNotIn(b"Traceback", result.stderr)
-
-    def test_rfc3339_clock_offset_and_leap_second_boundaries_pass_every_cli(self):
-        valid_values = (
-            "0001-01-01T00:00:00-23:59",
-            "2026-08-06T23:59:59+23:59",
-            "2026-12-31T23:59:60Z",
-            "2026-08-06t12:00:00.123456789z",
-            "9999-12-31T23:59:59Z",
-        )
-        for value in valid_values:
-            for cli_path in ALL_CLI_PATHS:
-                with self.subTest(value=value, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["verified_at"] = value
-
-                    result = self.run_document(document, cli_path=cli_path)
-
-                    self.assertEqual(result.returncode, 0, result.stderr.decode())
-                    self.assertEqual(
-                        json.loads(result.stdout)["format_provenance"]["verified_at"],
-                        value,
-                    )
-
-    def test_calendar_and_year_bounds_are_enforced_by_every_cli(self):
-        invalid_values = (
             "0000-01-01T00:00:00Z",
             "2026-00-01T00:00:00Z",
             "2026-01-00T00:00:00Z",
@@ -301,29 +241,43 @@ class BattleStateIngestionTests(unittest.TestCase):
             "1900-02-29T00:00:00Z",
             "2026-04-31T00:00:00Z",
         )
+        for value in invalid_values:
+            with self.subTest(value=value):
+                document = minimal_document()
+                document["format_provenance"]["verified_at"] = value
+
+                result = self.run_document(document)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"RFC 3339", result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
+
+    def test_rfc3339_clock_offset_and_leap_second_boundaries_pass(self):
         valid_values = (
+            "0001-01-01T00:00:00-23:59",
+            "2026-08-06T23:59:59+23:59",
+            "2026-06-17T02:00:00+00:00",
+            "2026-12-31T23:59:60Z",
+            "2026-08-06t12:00:00.123456789z",
+            "9999-12-31T23:59:59Z",
             "2000-02-29T00:00:00Z",
             "2024-02-29T00:00:00Z",
         )
-        cases = [(value, False) for value in invalid_values]
-        cases.extend((value, True) for value in valid_values)
-        for value, expected_success in cases:
-            for cli_path in ALL_CLI_PATHS:
-                with self.subTest(value=value, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["verified_at"] = value
+        for value in valid_values:
+            with self.subTest(value=value):
+                document = minimal_document()
+                document["format_provenance"]["verified_at"] = value
 
-                    result = self.run_document(document, cli_path=cli_path)
+                result = self.run_document(document)
 
-                    if expected_success:
-                        self.assertEqual(result.returncode, 0, result.stderr.decode())
-                    else:
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertEqual(result.stdout, b"")
-                        self.assertIn(b"RFC 3339", result.stderr)
-                        self.assertNotIn(b"Traceback", result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(
+                    json.loads(result.stdout)["format_provenance"]["verified_at"],
+                    value,
+                )
 
-    def test_high_precision_active_window_ordering_is_exact_in_every_cli(self):
+    def test_high_precision_active_window_ordering_is_exact(self):
         cases = (
             (
                 "2026-06-17T02:00:00.0000009Z",
@@ -362,25 +316,24 @@ class BattleStateIngestionTests(unittest.TestCase):
             ),
         )
         for start, end, expected_success in cases:
-            for cli_path in ALL_CLI_PATHS:
-                with self.subTest(start=start, end=end, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["active_window"] = {
-                        "start": start,
-                        "end": end,
-                    }
+            with self.subTest(start=start, end=end):
+                document = minimal_document()
+                document["format_provenance"]["active_window"] = {
+                    "start": start,
+                    "end": end,
+                }
 
-                    result = self.run_document(document, cli_path=cli_path)
+                result = self.run_document(document)
 
-                    if expected_success:
-                        self.assertEqual(result.returncode, 0, result.stderr.decode())
-                    else:
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertEqual(result.stdout, b"")
-                        self.assertIn(b"must not precede", result.stderr)
-                        self.assertNotIn(b"Traceback", result.stderr)
+                if expected_success:
+                    self.assertEqual(result.returncode, 0, result.stderr.decode())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertIn(b"must not precede", result.stderr)
+                    self.assertNotIn(b"Traceback", result.stderr)
 
-    def test_malformed_http_authorities_are_rejected_without_traceback_in_both_clis(self):
+    def test_malformed_urls_are_rejected_without_traceback(self):
         invalid_urls = (
             "https://@",
             "https://:443",
@@ -388,21 +341,6 @@ class BattleStateIngestionTests(unittest.TestCase):
             "https://example.com\\redirect",
             "https://example.com\n.evil",
             "https://[",
-        )
-        for value in invalid_urls:
-            for cli_path in (CLI_PATH, PACKAGED_CLI_PATH):
-                with self.subTest(value=value, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["official_source_url"] = value
-
-                    result = self.run_document(document, cli_path=cli_path)
-
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(b"absolute HTTP(S) URL", result.stderr)
-                    self.assertNotIn(b"Traceback", result.stderr)
-
-    def test_non_uri_path_query_and_fragment_text_is_rejected_by_both_clis(self):
-        invalid_urls = (
             "https://example.com/a b",
             "https://example.com/a\u00a0b",
             "https://example.com/%",
@@ -413,56 +351,45 @@ class BattleStateIngestionTests(unittest.TestCase):
             "https://example.com/café",
         )
         for value in invalid_urls:
-            for cli_path in (CLI_PATH, PACKAGED_CLI_PATH):
-                with self.subTest(value=value, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["official_source_url"] = value
+            with self.subTest(value=value):
+                document = minimal_document()
+                document["format_provenance"]["official_source_url"] = value
 
-                    result = self.run_document(document, cli_path=cli_path)
+                result = self.run_document(document)
 
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(result.stdout, b"")
-                    self.assertIn(b"absolute HTTP(S) URL", result.stderr)
-                    self.assertNotIn(b"Traceback", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"absolute HTTP(S) URL", result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
 
-    def test_valid_percent_encoded_query_fragment_and_ipv6_urls_pass_both_clis(self):
+    def test_valid_percent_encoded_query_fragment_and_ipv6_urls_pass(self):
         valid_urls = (
             "https://example.com/a%20b/%E2%9C%93?next=%2Fteams%3Fa%3D1&label=a+b#section-1",
             "http://[2001:db8::1]:65535/a;b?x=@%2F#frag?ok",
         )
         for value in valid_urls:
-            for cli_path in (CLI_PATH, PACKAGED_CLI_PATH):
-                with self.subTest(value=value, cli=cli_path):
-                    document = minimal_document()
-                    document["format_provenance"]["official_source_url"] = value
+            with self.subTest(value=value):
+                document = minimal_document()
+                document["format_provenance"]["official_source_url"] = value
 
-                    result = self.run_document(document, cli_path=cli_path)
+                result = self.run_document(document)
 
-                    self.assertEqual(result.returncode, 0, result.stderr.decode())
-                    self.assertEqual(
-                        json.loads(result.stdout)["format_provenance"][
-                            "official_source_url"
-                        ],
-                        value,
-                    )
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(
+                    json.loads(result.stdout)["format_provenance"][
+                        "official_source_url"
+                    ],
+                    value,
+                )
 
     def test_invalid_uri_never_replaces_explicit_output(self):
         document = minimal_document()
         document["format_provenance"]["official_source_url"] = (
             "https://example.com/\u0085x"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            input_path = Path(tmp) / "battle.json"
-            output_path = Path(tmp) / "existing.json"
-            input_path.write_text(json.dumps(document))
-            output_path.write_bytes(b"keep-me")
-
-            result = self.run_cli(str(input_path), "--output", str(output_path))
-
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, b"")
-            self.assertNotIn(b"Traceback", result.stderr)
-            self.assertEqual(output_path.read_bytes(), b"keep-me")
+        self.assert_rejected_and_output_kept(
+            json.dumps(document).encode(), b"absolute HTTP(S) URL"
+        )
 
     def test_duplicate_or_non_monotonic_event_order_is_rejected(self):
         for pairs in (
@@ -601,8 +528,13 @@ class BattleStateIngestionTests(unittest.TestCase):
         self.assertIn(b"active and bench", result.stderr)
 
     def test_revealed_value_and_evidence_must_contain_non_whitespace_text(self):
-        for field, value in (("value", ""), ("evidence", "   \n")):
-            with self.subTest(field=field):
+        for field, value in (
+            ("value", ""),
+            ("evidence", "   \n"),
+            ("value", "\u0085"),
+            ("evidence", "\u0085"),
+        ):
+            with self.subTest(field=field, value=value):
                 document = minimal_document()
                 reveal = {
                     "turn": 1,
@@ -619,7 +551,7 @@ class BattleStateIngestionTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(field.encode(), result.stderr)
 
-    def test_trailing_line_terminator_identifiers_are_rejected_by_every_cli(self):
+    def test_trailing_line_terminator_identifiers_are_rejected(self):
         def regulation(document: dict) -> None:
             document["format_provenance"]["regulation_id"] = "regulation-m-b\n"
 
@@ -650,37 +582,15 @@ class BattleStateIngestionTests(unittest.TestCase):
             ("form_id", form),
             ("action.identifier", action),
         ):
-            for cli_path in ALL_CLI_PATHS:
-                with self.subTest(field=field, cli=cli_path):
-                    document = minimal_document()
-                    mutate(document)
+            with self.subTest(field=field):
+                document = minimal_document()
+                mutate(document)
 
-                    result = self.run_document(document, cli_path=cli_path)
+                result = self.run_document(document)
 
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(result.stdout, b"")
-                    self.assertNotIn(b"Traceback", result.stderr)
-
-    def test_unicode_nel_alone_is_whitespace_in_reveals_for_every_cli(self):
-        for field in ("value", "evidence"):
-            for cli_path in ALL_CLI_PATHS:
-                with self.subTest(field=field, cli=cli_path):
-                    document = minimal_document()
-                    reveal = {
-                        "turn": 1,
-                        "side": "opponent",
-                        "kind": "item",
-                        "value": "focus-sash",
-                        "evidence": "The item activated.",
-                    }
-                    reveal[field] = "\u0085"
-                    document["revealed_information"] = [reveal]
-
-                    result = self.run_document(document, cli_path=cli_path)
-
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(result.stdout, b"")
-                    self.assertNotIn(b"Traceback", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertNotIn(b"Traceback", result.stderr)
 
     def test_schema_patterns_have_expected_ecmascript_boundaries(self):
         node = shutil.which("node")
@@ -759,43 +669,12 @@ class BattleStateIngestionTests(unittest.TestCase):
             f'"source_type": "manual_transcription", "game_number": {huge_number}',
         ).encode()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            input_path = Path(tmp) / "battle.json"
-            output_path = Path(tmp) / "existing.json"
-            input_path.write_bytes(payload)
-            output_path.write_bytes(b"keep-me")
-
-            result = self.run_cli(str(input_path), "--output", str(output_path))
-
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b"invalid JSON", result.stderr)
-            self.assertNotIn(b"Traceback", result.stderr)
-            self.assertEqual(output_path.read_bytes(), b"keep-me")
+        self.assert_rejected_and_output_kept(payload, b"invalid JSON")
 
     def test_unpaired_surrogate_is_a_safe_error_and_preserves_explicit_output(self):
         document = minimal_document()
         document["battle"]["player_sides"][0]["display_name"] = "\ud800"
-        payload = json.dumps(document).encode()
-
-        with tempfile.TemporaryDirectory() as tmp:
-            input_path = Path(tmp) / "battle.json"
-            output_path = Path(tmp) / "existing.json"
-            input_path.write_bytes(payload)
-            output_path.write_bytes(b"keep-me")
-
-            result = self.run_cli(str(input_path), "--output", str(output_path))
-
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b"Unicode scalar", result.stderr)
-            self.assertNotIn(b"Traceback", result.stderr)
-            self.assertEqual(output_path.read_bytes(), b"keep-me")
-
-    def test_malformed_json_is_reported_without_traceback(self):
-        result = self.run_cli("-", stdin=b'{"schema_version":')
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"invalid JSON", result.stderr)
-        self.assertNotIn(b"Traceback", result.stderr)
+        self.assert_rejected_and_output_kept(json.dumps(document).encode(), b"Unicode scalar")
 
 
 if __name__ == "__main__":

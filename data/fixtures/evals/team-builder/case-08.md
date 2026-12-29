@@ -1,7 +1,5 @@
 # Case 08
 
-Research expectation: live_required
-
 Request:
 
 `Build a ladder-ready anti-meta Champions team with spreads. I care most about beating the current field, but I am not naming threats for you.`

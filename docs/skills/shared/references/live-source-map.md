@@ -39,31 +39,6 @@ Fallback if unavailable:
 - Use the next current official Champions rules surface and label the swap explicitly.
 - If no current official rules source is available, do not make present-tense legality or mechanics claims.
 
-### Play! Pokemon transition announcement
-
-Role: `official_transition`
-Kind: `official`
-Canonical URL: https://www.pokemon.com/uk/pokemon-news/play-pokemon-competitions-transition-to-pokemon-champions-on-april-and-may-2026
-Freshness: re-check within 30 days; Re-check live before event timing or transition claims.
-Required evidence fields: `source_id`, `source_url`, `fetched_at`, `published_at`, `claim_type`
-
-Use for:
-
-- when official VGC events move to Champions
-- historical context for the transition from Pokemon Scarlet and Violet to Pokemon Champions
-- dated timing context for official play during April and May 2026
-
-Do not use for:
-
-- legality or mechanics overrides
-- usage claims
-- set tendency claims
-
-Fallback if unavailable:
-
-- Use another dated official Play! Pokemon scheduling or transition source.
-- If no official timing source is available, omit transition claims rather than guessing.
-
 ## Community Meta Sources
 
 ### ChampionsMeta

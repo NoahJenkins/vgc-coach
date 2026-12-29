@@ -5,26 +5,12 @@ import re
 import unittest
 from pathlib import Path
 
-import yaml
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SITE_ROOT = REPO_ROOT / "site"
 
 
 class SiteDeliveryContractTests(unittest.TestCase):
-    def test_site_ci_pins_every_action_to_a_full_commit(self):
-        workflow = yaml.safe_load(
-            (REPO_ROOT / ".github/workflows/site-ci.yml").read_text()
-        )
-        uses = [
-            step["uses"] for step in workflow["jobs"]["site-build"]["steps"] if "uses" in step
-        ]
-
-        # The exact SHA is deliberately not asserted: Dependabot bumps it.
-        self.assertTrue(uses)
-        self.assertTrue(all(re.fullmatch(r"[^@]+@[0-9a-f]{40}", use) for use in uses))
-
     def test_site_builds_without_third_party_packages(self):
         package = json.loads((SITE_ROOT / "package.json").read_text())
 

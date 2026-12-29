@@ -24,29 +24,6 @@ class DimensionScore:
 
 
 @dataclass(frozen=True)
-class ResearchTrace:
-    expectation: str
-    live_research_expected: bool
-    requested_urls: tuple[str, ...]
-    attempted_urls: tuple[str, ...]
-    approved_urls: tuple[str, ...]
-    tool_arg_urls: tuple[str, ...]
-    event_urls: tuple[str, ...]
-    successful_source_urls: tuple[str, ...]
-    tool_names: tuple[str, ...]
-    read_paths: tuple[str, ...]
-    shell_commands: tuple[str, ...]
-    evidence_valid: bool
-    verification_state: str
-    evidence_source: str
-    url_resolution_detail: str
-    summary: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
 class CaseEvaluation:
     case_name: str
     case_path: str
@@ -59,20 +36,10 @@ class CaseEvaluation:
     matched_fail_triggers: tuple[str, ...]
     summary: str
     recommended_smallest_fix: str
-    source_urls: tuple[str, ...]
     response_path: str
     evaluation_path: str
-    research_trace: ResearchTrace
-    verification_state: str
-    evidence_valid: bool
     evaluation_valid: bool = True
     grading_errors: tuple[str, ...] = ()
-
-    def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        data["dimension_scores"] = [asdict(score) for score in self.dimension_scores]
-        data["research_trace"] = self.research_trace.to_dict()
-        return data
 
 
 @dataclass(frozen=True)
@@ -83,9 +50,6 @@ class SkillEvaluation:
     failure_categories: tuple[str, ...]
     matched_fail_triggers: tuple[str, ...]
     summary: str
-    verification_state: str = "verified"
-    evidence_valid: bool = True
-    research_trace_summary: str = ""
     evaluation_valid: bool = True
     grading_errors: tuple[str, ...] = ()
 
@@ -94,20 +58,7 @@ class SkillEvaluation:
         return tuple(case.case_name for case in self.cases)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "skill": self.skill,
-            "average_score": self.average_score,
-            "cases": [case.to_dict() for case in self.cases],
-            "failure_categories": list(self.failure_categories),
-            "matched_fail_triggers": list(self.matched_fail_triggers),
-            "summary": self.summary,
-            "verification_state": self.verification_state,
-            "evidence_valid": self.evidence_valid,
-            "research_trace_summary": self.research_trace_summary,
-            "score_scale": score_scale_descriptor(),
-            "evaluation_valid": self.evaluation_valid,
-            "grading_errors": list(self.grading_errors),
-        }
+        return {**asdict(self), "score_scale": score_scale_descriptor()}
 
 
 @dataclass(frozen=True)
@@ -126,9 +77,6 @@ class StandaloneEvalResult:
     evaluated_case_names: tuple[str, ...]
     failure_categories: tuple[str, ...]
     matched_fail_triggers: tuple[str, ...]
-    verification_state: str | None
-    evidence_valid: bool | None
-    research_trace_summary: str | None
     evaluation_valid: bool | None
     errors: tuple[str, ...]
     install_hint: str | None
@@ -160,9 +108,6 @@ class StandaloneEvalResult:
             evaluated_case_names=evaluation.evaluated_case_names,
             failure_categories=evaluation.failure_categories,
             matched_fail_triggers=evaluation.matched_fail_triggers,
-            verification_state=evaluation.verification_state,
-            evidence_valid=evaluation.evidence_valid,
-            research_trace_summary=evaluation.research_trace_summary,
             evaluation_valid=evaluation.evaluation_valid,
             errors=evaluation.grading_errors,
             install_hint=None,
@@ -198,9 +143,6 @@ class StandaloneEvalResult:
             evaluated_case_names=(),
             failure_categories=(),
             matched_fail_triggers=(),
-            verification_state=None,
-            evidence_valid=None,
-            research_trace_summary=None,
             evaluation_valid=None,
             errors=errors,
             install_hint=install_hint,
@@ -208,30 +150,7 @@ class StandaloneEvalResult:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "status": self.status,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
-            "report_dir": self.report_dir,
-            "skill": self.skill,
-            "provider": self.provider,
-            "model": self.model,
-            "summary": self.summary,
-            "average_score": self.average_score,
-            "case_count": self.case_count,
-            "evaluated_case_names": list(self.evaluated_case_names),
-            "failure_categories": list(self.failure_categories),
-            "matched_fail_triggers": list(self.matched_fail_triggers),
-            "verification_state": self.verification_state,
-            "evidence_valid": self.evidence_valid,
-            "research_trace_summary": self.research_trace_summary,
-            "score_scale": score_scale_descriptor(),
-            "evaluation_valid": self.evaluation_valid,
-            "errors": list(self.errors),
-            "install_hint": self.install_hint,
-            "cases": [case.to_dict() for case in self.cases],
-        }
+        return {**asdict(self), "score_scale": score_scale_descriptor()}
 
     def to_summary_markdown(self) -> str:
         lines = [
@@ -248,8 +167,8 @@ class StandaloneEvalResult:
         if self.average_score is not None:
             lines.append(f"- Average score: `{self.average_score}`")
         lines.append(f"- Case count: `{self.case_count}`")
-        if self.verification_state is not None:
-            lines.append(f"- Verification: `{self.verification_state}`")
+        if self.evaluation_valid is not None:
+            lines.append(f"- Grading valid: `{self.evaluation_valid}`")
         if self.evaluated_case_names:
             lines.append(
                 f"- Evaluated cases: {', '.join(f'`{name}`' for name in self.evaluated_case_names)}"
@@ -262,79 +181,12 @@ class StandaloneEvalResult:
                 self.summary or "No summary recorded.",
             ]
         )
-        if self.research_trace_summary:
-            lines.extend(["", "## Research Trace", "", self.research_trace_summary])
         if self.errors:
             lines.extend(["", "## Errors", ""])
             lines.extend(f"- {error}" for error in self.errors)
         if self.install_hint:
             lines.extend(["", "## Install Hint", "", f"`{self.install_hint}`"])
         return "\n".join(lines) + "\n"
-
-
-@dataclass(frozen=True)
-class FullEvalSkillReport:
-    skill: str
-    status: str
-    report_dir: str
-    result_path: str
-    summary_path: str
-    run_status_path: str
-    average_score: float | None
-    case_count: int
-    evaluated_case_names: tuple[str, ...]
-    verification_state: str | None
-    evidence_valid: bool | None
-    research_trace_summary: str | None
-    evaluation_valid: bool | None
-    summary: str
-    errors: tuple[str, ...]
-
-    @classmethod
-    def from_standalone_result(
-        cls,
-        result: StandaloneEvalResult,
-        *,
-        result_path: str,
-        summary_path: str,
-        run_status_path: str,
-    ) -> "FullEvalSkillReport":
-        return cls(
-            skill=result.skill,
-            status=result.status,
-            report_dir=result.report_dir,
-            result_path=result_path,
-            summary_path=summary_path,
-            run_status_path=run_status_path,
-            average_score=result.average_score,
-            case_count=result.case_count,
-            evaluated_case_names=result.evaluated_case_names,
-            verification_state=result.verification_state,
-            evidence_valid=result.evidence_valid,
-            research_trace_summary=result.research_trace_summary,
-            evaluation_valid=result.evaluation_valid,
-            summary=result.summary,
-            errors=result.errors,
-        )
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "skill": self.skill,
-            "status": self.status,
-            "report_dir": self.report_dir,
-            "result_path": self.result_path,
-            "summary_path": self.summary_path,
-            "run_status_path": self.run_status_path,
-            "average_score": self.average_score,
-            "case_count": self.case_count,
-            "evaluated_case_names": list(self.evaluated_case_names),
-            "verification_state": self.verification_state,
-            "evidence_valid": self.evidence_valid,
-            "research_trace_summary": self.research_trace_summary,
-            "evaluation_valid": self.evaluation_valid,
-            "summary": self.summary,
-            "errors": list(self.errors),
-        }
 
 
 @dataclass(frozen=True)
@@ -351,55 +203,24 @@ class FullEvalResult:
     completed_skills: tuple[str, ...]
     failed_skills: tuple[str, ...]
     total_case_count: int
-    skill_reports: tuple[FullEvalSkillReport, ...]
-    verification_state: str | None
-    evidence_valid: bool | None
+    skill_reports: tuple[StandaloneEvalResult, ...]
     errors: tuple[str, ...]
 
     @property
-    def research_trace_summary(self) -> str:
-        summaries = [
-            f"{report.skill}: {report.research_trace_summary}"
-            for report in self.skill_reports
-            if report.research_trace_summary
-        ]
-        return " ".join(summaries) or "No completed skill research trace data recorded."
-
-    @property
     def evaluation_valid(self) -> bool | None:
-        values = [report.evaluation_valid for report in self.skill_reports]
-        if not values or all(value is None for value in values):
-            return None
-        if any(value is False for value in values):
-            return False
-        if all(value is True for value in values):
-            return True
-        return None
+        return aggregate_validity([report.evaluation_valid for report in self.skill_reports])
 
     def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        for report in data["skill_reports"]:
+            del report["cases"]
         return {
-            "kind": self.kind,
-            "status": self.status,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
-            "report_dir": self.report_dir,
-            "provider": self.provider,
-            "model": self.model,
-            "summary": self.summary,
-            "requested_skills": list(self.requested_skills),
-            "completed_skills": list(self.completed_skills),
-            "failed_skills": list(self.failed_skills),
+            **data,
             "requested_skill_count": len(self.requested_skills),
             "completed_skill_count": len(self.completed_skills),
             "failed_skill_count": len(self.failed_skills),
-            "total_case_count": self.total_case_count,
-            "skill_reports": [report.to_dict() for report in self.skill_reports],
-            "verification_state": self.verification_state,
-            "evidence_valid": self.evidence_valid,
-            "research_trace_summary": self.research_trace_summary,
             "score_scale": score_scale_descriptor(),
             "evaluation_valid": self.evaluation_valid,
-            "errors": list(self.errors),
         }
 
     def to_summary_markdown(self) -> str:
@@ -417,10 +238,8 @@ class FullEvalResult:
             f"- Failed skills: `{len(self.failed_skills)}`",
             f"- Total cases: `{self.total_case_count}`",
         ]
-        if self.verification_state is not None:
-            lines.append(f"- Verification: `{self.verification_state}`")
-        if self.evidence_valid is not None:
-            lines.append(f"- Evidence valid: `{self.evidence_valid}`")
+        if self.evaluation_valid is not None:
+            lines.append(f"- Grading valid: `{self.evaluation_valid}`")
         lines.extend(
             [
                 "",
@@ -444,12 +263,7 @@ class FullEvalResult:
         return "\n".join(lines) + "\n"
 
 
-def aggregate_verification_state(states: tuple[str | None, ...]) -> str | None:
-    concrete_states = [state for state in states if state is not None]
-    if not concrete_states:
-        return None
-    if "invalid_grading" in concrete_states:
-        return "invalid_grading"
-    if "inconclusive" in concrete_states:
-        return "inconclusive"
-    return "verified"
+def aggregate_validity(values: list[bool | None]) -> bool | None:
+    if False in values:
+        return False
+    return True if values and None not in values else None

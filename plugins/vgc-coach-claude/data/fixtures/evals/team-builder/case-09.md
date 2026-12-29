@@ -1,7 +1,5 @@
 # Case 09
 
-Research expectation: live_required
-
 Request:
 
 `Build me an export-ready Champions team around Mega Gengar with spreads, but stay honest if item or move legality is not fully verified.`

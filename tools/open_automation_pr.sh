@@ -20,10 +20,11 @@ if git diff --cached --quiet; then
   echo "There are no changes to publish." >&2
   exit 1
 fi
-# Check the whole change, from a file so that a failed diff stops the script.
+# Check the whole change, binary files too, from a file so that a failed diff
+# stops the script.
 change="$(mktemp)"
-git diff --cached > "$change"
-if grep -qE '(gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AUTHORIZATION: basic)' "$change"; then
+git diff --cached --text > "$change"
+if grep -aqE '(gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AUTHORIZATION: basic)' "$change"; then
   echo "The change contains credential-like content; not publishing." >&2
   exit 1
 fi

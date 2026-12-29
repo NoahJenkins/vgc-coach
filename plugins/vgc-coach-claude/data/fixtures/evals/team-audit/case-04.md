@@ -1,7 +1,5 @@
 # Case 04
 
-Research expectation: live_required
-
 Request:
 
 `Audit my current-format team built around Mega Garchomp Z with Incineroar, Rillaboom, Amoonguss, Basculegion, and Archaludon. I'm assuming Mega Garchomp Z works like a normal Mega Evolution and keeps Rough Skin.`

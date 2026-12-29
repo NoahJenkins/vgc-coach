@@ -25,7 +25,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import quote
 
 
 DEFAULT_RULESET = "champions"
@@ -234,10 +234,6 @@ def parse_request(raw: Any) -> CalcRequest:
     )
 
 
-def is_exact_eligible(request: CalcRequest) -> bool:
-    return not validation_errors(request)
-
-
 def validation_errors(request: CalcRequest) -> list[str]:
     errors = list(request.problems)
     if request.calc_type not in SUPPORTED_EXACT_TYPES:
@@ -285,32 +281,9 @@ def build_calc_url(request: CalcRequest) -> str:
     return f"https://www.pikalytics.com/calc?attSet={quote(att_set)}&defSet={quote(def_set)}"
 
 
-def decode_calc_url(url: str) -> dict[str, Any]:
-    parsed = urlparse(url)
-    qs = parse_qs(parsed.query)
-    output = {}
-    for key in ("attSet", "defSet"):
-        raw = qs[key][0]
-        padding = "=" * (-len(raw) % 4)
-        output[key] = json.loads(base64.b64decode(raw + padding))
-    return output
-
-
-def blocked_result(request: CalcRequest, reason: str) -> CalcResult:
+def unresolved_result(request: CalcRequest, status: str, reason: str) -> CalcResult:
     return CalcResult(
-        status="blocked",
-        backend="agent-browser",
-        site="pikalytics",
-        numeric_result=None,
-        assumptions_used=request_summary(request),
-        retrieval_timestamp=timestamp_now(),
-        failure_reason=reason,
-    )
-
-
-def fallback_result(request: CalcRequest, reason: str) -> CalcResult:
-    return CalcResult(
-        status="fallback",
+        status=status,
         backend="agent-browser",
         site="pikalytics",
         numeric_result=None,
@@ -343,13 +316,13 @@ def execute_exact_calc(
 ) -> CalcResult:
     errors = validation_errors(request)
     if errors:
-        return blocked_result(request, " ".join(errors))
+        return unresolved_result(request, "blocked", " ".join(errors))
 
     runner = runner or run_agent_browser_backend
     try:
         return runner(request)
     except BrowserCalcError as exc:
-        return fallback_result(request, str(exc))
+        return unresolved_result(request, "fallback", str(exc))
 
 
 def run_from_payload(
@@ -482,10 +455,6 @@ def _run_agent_browser_command(args: list[str], *, stdin: str | None = None) -> 
                 time.sleep(min(0.01, remaining))
                 continue
             events = selector.select(remaining)
-            if not events:
-                raise BrowserCalcError(
-                    f"agent-browser command timed out after {AGENT_BROWSER_TIMEOUT_SECONDS:g} seconds"
-                )
             for key, _mask in events:
                 stream_name, buffer, limit = key.data
                 if stream_name == "stdin":
@@ -541,19 +510,15 @@ def _build_apply_script(request: CalcRequest) -> str:
         "format": request.field.format,
         "weather": request.field.weather,
         "terrain": request.field.terrain,
-        "attacker": {
-            "boosts": request.attacker.boosts,
-            "current_hp_percent": request.attacker.current_hp_percent,
-            "status": request.attacker.status,
-            "tera_type": request.attacker.tera_type,
-            "terastallized": request.attacker.terastallized,
-        },
-        "defender": {
-            "boosts": request.defender.boosts,
-            "current_hp_percent": request.defender.current_hp_percent,
-            "status": request.defender.status,
-            "tera_type": request.defender.tera_type,
-            "terastallized": request.defender.terastallized,
+        **{
+            label: {
+                "boosts": side.boosts,
+                "current_hp_percent": side.current_hp_percent,
+                "status": side.status,
+                "tera_type": side.tera_type,
+                "terastallized": side.terastallized,
+            }
+            for label, side in (("attacker", request.attacker), ("defender", request.defender))
         },
     }
     js_payload = json.dumps(payload)

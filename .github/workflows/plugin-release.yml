@@ -5,9 +5,6 @@ on:
   # so a push trigger would let any merged VERSION bump publish a release.
   workflow_dispatch:
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 permissions:
   contents: write
 
@@ -44,9 +41,7 @@ jobs:
 
       - name: Run packaging checks
         # Generated plugin files are already enforced by plugin-package-check
-        # before merge, so this job only validates and tags. (It used to
-        # regenerate and `git push origin HEAD:main`; that step never had
-        # anything to commit and branch protection would have rejected it.)
+        # before merge, so this job only validates and tags.
         run: |
           set -euo pipefail
           python3 tools/validate.py --scope core
@@ -64,7 +59,6 @@ jobs:
           fi
           # A tag without a release means an earlier run pushed the tag and then
           # failed; finish that release instead of treating the tag as done.
-          git fetch --tags
           if ! git rev-parse "$TAG" >/dev/null 2>&1; then
             git tag "$TAG"
             git push origin "$TAG"

@@ -50,8 +50,6 @@ def allowed_write_roots(repo_root: Path = REPO_ROOT) -> tuple[Path, ...]:
     roots = [
         repo_root / "data/snapshots",
         repo_root / "docs/skills/shared/references",
-        repo_root / "data/fixtures/team-build-request-v1.example.json",
-        repo_root / "data/fixtures/battle-review-request-v1.example.json",
         repo_root / "data/fixtures/battle-state-v1.example.json",
         repo_root / "tests/test_ingest_battle_state.py",
         repo_root / "docs/evals/meta-research-live-checklist.md",
@@ -153,8 +151,7 @@ async def draft(args: argparse.Namespace) -> int:
         prompt=build_prompt(report, evidence_files, validation_log),
         attachments=attachments,
         provider_name=args.provider,
-        model=args.model,
-        allow_live_research=False,
+        model=args.model or DEFAULT_MODEL,
         system_message=SYSTEM_MESSAGE,
         timeout=args.session_timeout,
         write_roots=roots,

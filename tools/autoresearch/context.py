@@ -16,8 +16,6 @@ class CaseFile:
     raw_text: str
     request: str
     checks: tuple[str, ...]
-    failure_triggers: tuple[str, ...]
-    research_expectation: str
 
 
 @dataclass(frozen=True)
@@ -32,13 +30,7 @@ class SkillContext:
 def load_skill_context(config: SkillConfig) -> SkillContext:
     skill_text = config.skill_file.read_text()
     rubric_text = config.rubric_file.read_text()
-    default_research_expectation = (
-        "live_required" if config.live_research_policy == "required" else "repo_only"
-    )
-    cases = tuple(
-        load_case_file(path, default_research_expectation=default_research_expectation)
-        for path in sorted(config.fixture_dir.glob("case-*.md"))
-    )
+    cases = tuple(load_case_file(path) for path in sorted(config.fixture_dir.glob("case-*.md")))
     shared_reference_files = tuple(sorted(_collect_shared_reference_files(config)))
     return SkillContext(
         config=config,
@@ -49,24 +41,18 @@ def load_skill_context(config: SkillConfig) -> SkillContext:
     )
 
 
-def load_case_file(path: Path, *, default_research_expectation: str = "live_required") -> CaseFile:
+def load_case_file(path: Path) -> CaseFile:
     raw_text = path.read_text()
     request = _extract_request(raw_text)
     if not request:
         raise ValueError(f"Fixture {path} has an empty Request block.")
     checks = tuple(_extract_bullets_after_label(raw_text, "Checks:"))
-    failure_triggers = tuple(_extract_bullets_after_label(raw_text, "Failure triggers:"))
-    research_expectation = _extract_inline_value(raw_text, "Research expectation:")
-    if not research_expectation:
-        research_expectation = default_research_expectation
     return CaseFile(
         name=path.stem,
         path=path,
         raw_text=raw_text,
         request=request,
         checks=checks,
-        failure_triggers=failure_triggers,
-        research_expectation=research_expectation,
     )
 
 
@@ -81,11 +67,6 @@ def extract_rubric_fail_triggers(rubric_text: str) -> tuple[str, ...]:
 def _collect_shared_reference_files(config: SkillConfig) -> set[Path]:
     referenced = set(resolve_markdown_links(config.skill_file))
     docs_dir = config.docs_dir
-    for path in list(referenced):
-        if path.is_relative_to(docs_dir):
-            continue
-        if path == config.skill_file:
-            continue
     return {path for path in referenced if path.is_file() and not path.is_relative_to(docs_dir)}
 
 
@@ -122,10 +103,6 @@ def _extract_request(text: str) -> str:
             break
         request_lines.append(line)
 
-    while request_lines and not request_lines[0].strip():
-        request_lines.pop(0)
-    while request_lines and not request_lines[-1].strip():
-        request_lines.pop()
     return "\n".join(request_lines).strip()
 
 
@@ -145,18 +122,9 @@ def _extract_bullets_after_label(text: str, label: str) -> list[str]:
             continue
 
         if not stripped:
-            if bullets:
-                continue
             continue
 
         if bullets:
             break
 
     return bullets
-
-
-def _extract_inline_value(text: str, label: str) -> str:
-    for line in text.splitlines():
-        if line.startswith(label):
-            return line.partition(":")[2].strip()
-    return ""

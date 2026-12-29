@@ -144,7 +144,6 @@ def is_path_allowed_for_read(path: str | None, attachment_paths: tuple[str, ...]
 
 def make_permission_handler(
     *,
-    allow_live_research: bool,
     recorder: Any,
     attachment_paths: tuple[str, ...] = (),
     write_roots: tuple[Path, ...] = (),
@@ -181,12 +180,7 @@ def make_permission_handler(
             urls = _urls_from_request(request)
             recorder.requested_urls.extend(urls)
             return PermissionDecisionReject(
-                feedback=(
-                    "Live web access is unavailable because this repository has no "
-                    "end-to-end mediated fetch connector."
-                    if allow_live_research
-                    else "Live web access is disabled for this session."
-                ),
+                feedback="Live web access is unavailable for this session.",
             )
 
         if kind == "shell":
@@ -256,19 +250,11 @@ def is_safe_read_only_git_command(
                 r"--unified=\d+",
             ),
         )
-        if parsed is None:
-            return False
-        positional_arguments, pathspecs = parsed
-        implicit_paths = tuple(
-            argument
-            for argument in positional_arguments
-            if _looks_like_path_operand(argument)
-        )
-        if any(not _is_repo_path(path) for path in implicit_paths):
-            return False
-        return _paths_are_allowed(
-            (*implicit_paths, *pathspecs),
-            attachment_paths,
+        # Positional diff paths must be inside the repository, even for attachments.
+        return (
+            parsed is not None
+            and _paths_are_allowed(_path_operands(parsed[0]), ())
+            and _paths_are_allowed(parsed[1], attachment_paths)
         )
     if subcommand in {"log", "show"}:
         parsed = _parse_allowed_arguments(
@@ -281,16 +267,8 @@ def is_safe_read_only_git_command(
                 r"--pretty=.+",
             ),
         )
-        if parsed is None:
-            return False
-        positional_arguments, pathspecs = parsed
-        path_operands = tuple(
-            argument
-            for argument in positional_arguments
-            if _looks_like_path_operand(argument)
-        )
-        return _paths_are_allowed(
-            (*path_operands, *pathspecs),
+        return parsed is not None and _paths_are_allowed(
+            (*_path_operands(parsed[0]), *parsed[1]),
             attachment_paths,
         )
     if subcommand == "rev-parse":
@@ -299,16 +277,8 @@ def is_safe_read_only_git_command(
             exact=_REV_PARSE_OPTIONS,
             patterns=(r"--short(?:=\d+)?",),
         )
-        if parsed is None:
-            return False
-        positional_arguments, pathspecs = parsed
-        path_operands = tuple(
-            argument
-            for argument in positional_arguments
-            if _looks_like_path_operand(argument)
-        )
-        return _paths_are_allowed(
-            (*path_operands, *pathspecs),
+        return parsed is not None and _paths_are_allowed(
+            (*_path_operands(parsed[0]), *parsed[1]),
             attachment_paths,
         )
     if subcommand == "ls-files":
@@ -349,20 +319,16 @@ def _paths_are_allowed(paths: tuple[str, ...], attachment_paths: tuple[str, ...]
     return all(is_path_allowed_for_read(path, attachment_paths) for path in paths)
 
 
+def _path_operands(arguments: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(argument for argument in arguments if _looks_like_path_operand(argument))
+
+
 def _looks_like_path_operand(argument: str) -> bool:
     raw_path = Path(argument)
     if raw_path.is_absolute() or "." in raw_path.parts or ".." in raw_path.parts:
         return True
     candidate = REPO_ROOT / raw_path
     return candidate.exists() or candidate.is_symlink()
-
-
-def _is_repo_path(path: str) -> bool:
-    candidate = _resolve_existing_path(path)
-    if candidate is None:
-        return False
-    repo_root = REPO_ROOT.resolve()
-    return candidate == repo_root or candidate.is_relative_to(repo_root)
 
 
 def _resolve_existing_path(path: str | None) -> Path | None:
@@ -395,8 +361,4 @@ def _urls_from_request(request: Any) -> list[str]:
     urls = []
     if getattr(request, "url", None):
         urls.append(request.url)
-    for possible_url in getattr(request, "possible_urls", None) or []:
-        url = getattr(possible_url, "url", None)
-        if url:
-            urls.append(url)
     return urls

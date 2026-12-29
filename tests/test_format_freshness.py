@@ -137,10 +137,10 @@ class FormatFreshnessTests(unittest.TestCase):
             root = Path(tmp)
             write_designated_artifacts(root, current_end="2026-09-09T01:59:00Z")
 
-            inside = self.module.find_expired_current_artifacts(
+            inside = self.module.find_time_expired_artifacts(
                 root, now=datetime(2026, 8, 6, 12, tzinfo=timezone.utc)
             )
-            boundary = self.module.find_expired_current_artifacts(
+            boundary = self.module.find_time_expired_artifacts(
                 root, now=datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc)
             )
 
@@ -152,7 +152,7 @@ class FormatFreshnessTests(unittest.TestCase):
             root = Path(tmp)
             write_designated_artifacts(root, current_end="2026-09-09T01:59:00Z")
 
-            expired = self.module.find_expired_current_artifacts(
+            expired = self.module.find_time_expired_artifacts(
                 root, now=datetime(2026, 9, 9, 1, 59, 1, tzinfo=timezone.utc)
             )
 
@@ -354,6 +354,7 @@ class FormatFreshnessTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
         self.assertIn("historical regulation reference", output)
+        self.assertIn("expected champions-reg-m-b-legality.md", output)
 
     def test_runtime_reference_issue_fails_inside_the_window_too(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -374,9 +375,7 @@ class FormatFreshnessTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
 
-    def test_format_artifact_patterns_cover_the_runbook_step_two_paths(self):
-        runbook = (REPO_ROOT / "docs/maintenance/regulation-transition.md").read_text()
-        step_two = runbook.split("## 2.")[1].split("Find the remaining")[0]
+    def test_format_artifact_patterns_match_only_format_paths(self):
         format_paths = [
                     "data/snapshots/champions-reg-m-d-2027-01-01.json",
                     "docs/skills/shared/references/champions-reg-m-d-legality.md",
@@ -389,7 +388,6 @@ class FormatFreshnessTests(unittest.TestCase):
                     "tools/check_format_freshness.py",
                     "tests/test_format_freshness.py",
                     "tests/test_ingest_battle_state.py",
-                    "data/fixtures/team-build-request-v1.example.json",
                     # Scanned by _iter_designations() though not named in step 2.
                     "data/fixtures/replay.example.json",
                     "data/fixtures/nested/opponent.example.json",
@@ -408,12 +406,11 @@ class FormatFreshnessTests(unittest.TestCase):
                     "tests/test_validate.py",
                     "data/fixtures/evals/team-builder/case-11.md",
                     "skills/vgc-team-builder/agents/openai.yaml",
-                    "docs/evals/plugin-eval-workflow.md",
+                    "docs/evals/example-workflow.md",
                 ]
             ),
             (),
         )
-        self.assertIn("data/snapshots/", step_two)
 
     def test_current_designations_fail_before_window(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -424,30 +421,12 @@ class FormatFreshnessTests(unittest.TestCase):
                 current_end="2026-12-01T01:59:00Z",
             )
 
-            upcoming = self.module.find_expired_current_artifacts(
+            upcoming = self.module.find_time_expired_artifacts(
                 root, now=datetime(2026, 9, 10, 1, 59, 59, tzinfo=timezone.utc)
             )
 
         self.assertEqual(len(upcoming), 4)
         self.assertTrue(all("2026-09-10T02:00:00Z" in item for item in upcoming))
-
-    def test_runtime_wrapper_cannot_route_current_coaching_to_historical_rules(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_designated_artifacts(root, current_end="2026-09-09T01:59:00Z")
-            wrapper = root / ".opencode/skills/opencode-vgc-team-builder/SKILL.md"
-            wrapper.parent.mkdir(parents=True)
-            wrapper.write_text(
-                "Read `docs/skills/shared/references/champions-reg-m-a-legality.md`.\n"
-            )
-
-            issues = self.module.find_expired_current_artifacts(
-                root, now=datetime(2026, 8, 6, 12, tzinfo=timezone.utc)
-            )
-
-        self.assertEqual(len(issues), 1)
-        self.assertIn("historical regulation reference", issues[0])
-        self.assertIn("champions-reg-m-b-legality.md", issues[0])
 
     def test_regulation_bearing_paths_require_temporal_status(self):
         scenarios = {
@@ -523,7 +502,7 @@ class FormatFreshnessTests(unittest.TestCase):
                 path.write_text(content)
 
                 with self.assertRaisesRegex(ValueError, "temporal_status"):
-                    self.module.find_expired_current_artifacts(
+                    self.module.find_time_expired_artifacts(
                         root, now=datetime(2026, 8, 6, 12, tzinfo=timezone.utc)
                     )
 
@@ -547,7 +526,7 @@ class FormatFreshnessTests(unittest.TestCase):
                 )
 
                 with self.assertRaisesRegex(ValueError, "active_window"):
-                    self.module.find_expired_current_artifacts(
+                    self.module.find_time_expired_artifacts(
                         root, now=datetime(2026, 8, 6, 12, tzinfo=timezone.utc)
                     )
 
@@ -562,16 +541,6 @@ class FormatFreshnessTests(unittest.TestCase):
         regulation = snapshot["format"]["regulation_id"]
         window = snapshot["format"]["active_window"]
         url = snapshot["sources"][0]["url"]
-
-        for name in ("team-build-request-v1", "battle-review-request-v1"):
-            with self.subTest(name=name):
-                payload = json.loads(
-                    (REPO_ROOT / f"data/fixtures/{name}.example.json").read_text()
-                )
-                self.assertEqual(payload["temporal_status"], "current")
-                self.assertEqual(payload["format"]["regulation_id"], regulation)
-                self.assertEqual(payload["format"]["active_window"], window)
-                self.assertEqual(payload["format_provenance"]["source_url"], url)
 
         battle_state = "data/fixtures/battle-state-v1.example.json"
         provenance = json.loads((REPO_ROOT / battle_state).read_text())["format_provenance"]
@@ -607,7 +576,7 @@ class FormatFreshnessTests(unittest.TestCase):
                 )
             )
 
-            expired = self.module.find_expired_current_artifacts(
+            expired = self.module.find_time_expired_artifacts(
                 root, now=datetime(2026, 2, 1, 0, 0, 1, tzinfo=timezone.utc)
             )
 

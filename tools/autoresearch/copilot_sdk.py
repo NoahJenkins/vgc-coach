@@ -3,12 +3,10 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import os
-import re
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 from .config import REPO_ROOT
 from .policy import make_permission_handler
@@ -39,17 +37,6 @@ _PROGRESS_EVENT_TYPES = {
     "tool.execution_start",
 }
 
-_WEB_TOOL_NAMES = {
-    "click",
-    "find",
-    "open",
-    "screenshot",
-    "search_query",
-    "view",
-    "web_fetch",
-}
-_URL_PATTERN = re.compile(r"https?://[^\s<>'\"`]+")
-_TRAILING_URL_PUNCTUATION = ".,);:!?]}>\"'"
 _SDK_UNMEDIATED_WEB_TOOLS = ("web_fetch",)
 
 
@@ -57,86 +44,16 @@ _SDK_UNMEDIATED_WEB_TOOLS = ("web_fetch",)
 class SessionRecorder:
     tool_names: list[str] = field(default_factory=list)
     requested_urls: list[str] = field(default_factory=list)
-    attempted_urls: list[str] = field(default_factory=list)
-    approved_urls: list[str] = field(default_factory=list)
-    tool_arg_urls: list[str] = field(default_factory=list)
-    event_urls: list[str] = field(default_factory=list)
-    source_urls: list[str] = field(default_factory=list)
     read_paths: list[str] = field(default_factory=list)
     write_paths: list[str] = field(default_factory=list)
     shell_commands: list[str] = field(default_factory=list)
-    event_types: list[str] = field(default_factory=list)
 
     async def on_pre_tool_use(
         self, input_data: dict[str, Any], invocation: dict[str, str]
     ) -> None:
         tool_name = input_data.get("toolName")
         if tool_name:
-            normalized_tool_name = str(tool_name)
-            self.tool_names.append(normalized_tool_name)
-            if _is_web_facing_tool(normalized_tool_name):
-                urls = _extract_urls_from_value(input_data.get("toolArgs"))
-                if urls:
-                    self.tool_arg_urls.extend(urls)
-                    self.attempted_urls.extend(urls)
-
-    def on_event(self, event: Any) -> None:
-        event_type = _event_type_name(event)
-        if event_type:
-            self.event_types.append(event_type)
-        if event_type not in {
-            "permission.requested",
-            "permission.completed",
-            "tool.execution_start",
-            "tool.execution_complete",
-            "tool.execution_partial_result",
-            "tool.execution_progress",
-        }:
-            return
-
-        data = _as_mapping(getattr(event, "data", None))
-        if not data:
-            return
-
-        if event_type.startswith("tool.execution"):
-            tool_name = _extract_tool_name_from_payload(data)
-            if tool_name and tool_name not in self.tool_names:
-                self.tool_names.append(tool_name)
-            urls: list[str] = []
-            for payload in (
-                data.get("arguments"),
-                data.get("toolArgs"),
-                data.get("url"),
-                data.get("urls"),
-                data.get("result"),
-                data.get("toolTelemetry"),
-                data.get("tool_telemetry"),
-            ):
-                urls.extend(_extract_urls_from_value(payload))
-            if urls:
-                self.event_urls.extend(urls)
-                self.attempted_urls.extend(urls)
-            if (
-                event_type == "tool.execution_complete"
-                and tool_name
-                and _is_web_facing_tool(tool_name)
-                and _tool_execution_succeeded(data)
-            ):
-                self.source_urls.extend(_extract_urls_from_value(data.get("result")))
-            return
-
-        urls: list[str] = []
-        for payload in (
-            data.get("request"),
-            data.get("result"),
-            data.get("url"),
-            data.get("urls"),
-        ):
-            urls.extend(_extract_urls_from_value(payload))
-        if urls:
-            self.requested_urls.extend(urls)
-            if event_type == "permission.completed":
-                self.approved_urls.extend(urls)
+            self.tool_names.append(str(tool_name))
 
 
 @dataclass(frozen=True)
@@ -147,33 +64,15 @@ class CopilotRuntimeDiagnostics:
     last_assistant_text: str | None
     timeout_kind: str | None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "last_event_type": self.last_event_type,
-            "recent_event_counts": [
-                {"event_type": event_type, "count": count}
-                for event_type, count in self.recent_event_counts
-            ],
-            "assistant_message_received": self.assistant_message_received,
-            "last_assistant_text": self.last_assistant_text,
-            "timeout_kind": self.timeout_kind,
-        }
-
 
 @dataclass(frozen=True)
 class CopilotRunResult:
     final_text: str
     tool_names: tuple[str, ...]
     requested_urls: tuple[str, ...]
-    attempted_urls: tuple[str, ...]
-    approved_urls: tuple[str, ...]
-    tool_arg_urls: tuple[str, ...]
-    event_urls: tuple[str, ...]
-    source_urls: tuple[str, ...]
     read_paths: tuple[str, ...]
     write_paths: tuple[str, ...]
     shell_commands: tuple[str, ...]
-    runtime_diagnostics: CopilotRuntimeDiagnostics
 
 
 class CopilotSessionRuntimeError(RuntimeError):
@@ -192,7 +91,6 @@ class SessionProgressTracker:
         self.assistant_message_received = False
         self.completion_event = asyncio.Event()
         self.failure_message: str | None = None
-        self.completion_event_type: str | None = None
         self.recent_event_types: deque[str] = deque(maxlen=recent_limit)
 
     def on_event(self, event: Any) -> None:
@@ -224,7 +122,6 @@ class SessionProgressTracker:
                 return  # The runtime rejected the completion and the session goes on.
 
         if event_type in _SUCCESS_EVENT_TYPES:
-            self.completion_event_type = event_type
             self.completion_event.set()
             return
 
@@ -284,7 +181,6 @@ def get_provider_config(provider_name: str, model: str | None) -> dict[str, Any]
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is required when provider=byok-openai")
-    model = model or os.environ.get("OPENAI_MODEL")
     if not model:
         raise RuntimeError("A model must be provided when provider=byok-openai")
 
@@ -362,7 +258,6 @@ async def run_session(
     attachments: list[dict[str, str]],
     provider_name: str,
     model: str | None,
-    allow_live_research: bool,
     system_message: str,
     timeout: float = 900.0,
     write_roots: tuple[Path, ...] = (),
@@ -395,20 +290,10 @@ async def run_session(
         loop = asyncio.get_running_loop()
         tracker = SessionProgressTracker(loop=loop)
 
-        def on_event(event: Any) -> None:
-            recorder.on_event(event)
-            tracker.on_event(event)
-
         session = await client.create_session(
             on_permission_request=make_permission_handler(
-                allow_live_research=allow_live_research,
                 recorder=recorder,
-                attachment_paths=tuple(
-                    attachment["path"]
-                    for attachment in attachments
-                    if attachment.get("type") in {"file", "directory"}
-                    and attachment.get("path")
-                ),
+                attachment_paths=tuple(attachment["path"] for attachment in attachments),
                 write_roots=write_roots,
             ),
             model=effective_model,
@@ -416,7 +301,7 @@ async def run_session(
             working_directory=str(REPO_ROOT),
             system_message={"mode": "append", "content": system_message},
             hooks={"on_pre_tool_use": recorder.on_pre_tool_use},
-            on_event=on_event,
+            on_event=tracker.on_event,
             excluded_tools=list(_SDK_UNMEDIATED_WEB_TOOLS),
             streaming=True,
         )
@@ -428,29 +313,16 @@ async def run_session(
             hard_cap_timeout=compute_hard_cap_timeout(timeout),
         )
 
-        final_text = tracker.last_assistant_text or ""
-        if not final_text:
-            events = await session.get_events()
-            final_text = _extract_final_text_from_history(events)
-            if final_text:
-                tracker.last_assistant_text = final_text
-                tracker.assistant_message_received = True
-            if events and not tracker.last_event_type:
-                tracker.last_event_type = _event_type_name(events[-1])
-
+        final_text = tracker.last_assistant_text or _extract_final_text_from_history(
+            await session.get_events()
+        )
         return CopilotRunResult(
             final_text=final_text.strip(),
             tool_names=tuple(recorder.tool_names),
             requested_urls=tuple(sorted(set(recorder.requested_urls))),
-            attempted_urls=tuple(sorted(set(recorder.attempted_urls))),
-            approved_urls=tuple(sorted(set(recorder.approved_urls))),
-            tool_arg_urls=tuple(sorted(set(recorder.tool_arg_urls))),
-            event_urls=tuple(sorted(set(recorder.event_urls))),
-            source_urls=tuple(sorted(set(recorder.source_urls))),
             read_paths=tuple(sorted(set(recorder.read_paths))),
             write_paths=tuple(sorted(set(recorder.write_paths))),
             shell_commands=tuple(dict.fromkeys(recorder.shell_commands)),
-            runtime_diagnostics=tracker.build_diagnostics(),
         )
     finally:
         if session is not None:
@@ -567,109 +439,3 @@ def _event_type_name(event: Any) -> str | None:
     if event_type is None:
         return None
     return getattr(event_type, "value", str(event_type))
-
-
-def _is_web_facing_tool(tool_name: str) -> bool:
-    normalized = tool_name.strip().lower()
-    return normalized in _WEB_TOOL_NAMES or normalized.startswith("web_")
-
-
-def _tool_execution_succeeded(payload: dict[str, Any]) -> bool:
-    """Return true only for a completed web tool result without failure markers."""
-    result = payload.get("result")
-    if result is None:
-        return False
-
-    for candidate in (payload, _as_mapping(result)):
-        for key in ("success", "ok", "isSuccess"):
-            if key in candidate and candidate[key] is False:
-                return False
-        for key in ("error", "errors", "exception"):
-            if candidate.get(key):
-                return False
-        status = candidate.get("status")
-        if isinstance(status, str) and status.strip().lower() in {
-            "cancelled",
-            "canceled",
-            "denied",
-            "error",
-            "failed",
-        }:
-            return False
-    return True
-
-
-def _extract_tool_name_from_payload(payload: dict[str, Any]) -> str | None:
-    for key in ("toolName", "tool_name", "name"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
-
-
-def _as_mapping(value: Any) -> dict[str, Any]:
-    if value is None:
-        return {}
-    if isinstance(value, dict):
-        return value
-    if hasattr(value, "__dict__"):
-        return {
-            str(key): item
-            for key, item in vars(value).items()
-            if not key.startswith("_")
-        }
-    return {}
-
-
-def _extract_urls_from_value(value: Any, *, _seen: set[int] | None = None) -> list[str]:
-    if _seen is None:
-        _seen = set()
-
-    if value is None or isinstance(value, (int, float, bool)):
-        return []
-
-    if isinstance(value, str):
-        return _extract_urls_from_text(value)
-
-    value_id = id(value)
-    if value_id in _seen:
-        return []
-    _seen.add(value_id)
-
-    if isinstance(value, dict):
-        urls: list[str] = []
-        for key, item in value.items():
-            if isinstance(key, str):
-                urls.extend(_extract_urls_from_text(key))
-            urls.extend(_extract_urls_from_value(item, _seen=_seen))
-        return urls
-
-    if isinstance(value, (list, tuple, set)):
-        urls: list[str] = []
-        for item in value:
-            urls.extend(_extract_urls_from_value(item, _seen=_seen))
-        return urls
-
-    if hasattr(value, "__dict__"):
-        return _extract_urls_from_value(_as_mapping(value), _seen=_seen)
-
-    return []
-
-
-def _extract_urls_from_text(text: str) -> list[str]:
-    urls: list[str] = []
-    for match in _URL_PATTERN.findall(text):
-        normalized = _normalize_url(match)
-        if normalized:
-            urls.append(normalized)
-    return urls
-
-
-def _normalize_url(candidate: str) -> str | None:
-    trimmed = candidate.strip().rstrip(_TRAILING_URL_PUNCTUATION)
-    if not trimmed:
-        return None
-    parsed = urlsplit(trimmed)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return None
-    return urlunsplit(parsed)

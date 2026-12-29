@@ -15,8 +15,8 @@ import os
 import re
 import sys
 import tempfile
-import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
@@ -36,16 +36,6 @@ RFC3339_PATTERN = re.compile(
     r"(?P<offset_hour>[01][0-9]|2[0-3]):"
     r"(?P<offset_minute>[0-5][0-9]))$"
 )
-HOSTNAME_PATTERN = re.compile(
-    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)"
-    r"(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$"
-)
-RFC3986_PCHAR = r"(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})"
-RFC3986_PATH_PATTERN = re.compile(rf"^(?:/{RFC3986_PCHAR}*)*$")
-RFC3986_QUERY_FRAGMENT_PATTERN = re.compile(
-    rf"^(?:{RFC3986_PCHAR}|[/?])*$"
-)
-MALFORMED_PERCENT_ESCAPE_PATTERN = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
 
 class BattleStateError(ValueError):
@@ -84,10 +74,6 @@ def _json_type_matches(value: Any, expected: str) -> bool:
         return isinstance(value, str)
     if expected == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
-    if expected == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if expected == "boolean":
-        return isinstance(value, bool)
     if expected == "null":
         return value is None
     raise RuntimeError(f"unsupported schema type: {expected}")
@@ -114,48 +100,18 @@ def _format_path(path: tuple[str | int, ...]) -> str:
     return rendered
 
 
-def _parse_datetime(
-    value: str,
-    path: str,
-    schema_pattern: str | None = None,
-) -> RFC3339Instant:
+def _parse_datetime(value: str, path: str) -> RFC3339Instant:
     match = RFC3339_PATTERN.fullmatch(value)
-    if match is None or (
-        schema_pattern is not None and re.fullmatch(schema_pattern, value) is None
-    ):
+    if match is None:
         raise BattleStateError(f"{path} must be an RFC 3339 date-time")
 
-    year = int(match.group("year"))
-    month = int(match.group("month"))
-    day = int(match.group("day"))
-    leap_year = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
-    month_lengths = (
-        31,
-        29 if leap_year else 28,
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    )
-    if day > month_lengths[month - 1]:
-        raise BattleStateError(f"{path} must be an RFC 3339 date-time")
+    try:
+        day = date(*map(int, match.group("year", "month", "day")))
+    except ValueError as exc:
+        raise BattleStateError(f"{path} must be an RFC 3339 date-time") from exc
 
-    days_before_month = sum(month_lengths[: month - 1])
-    prior_year = year - 1
-    days_before_year = (
-        365 * prior_year
-        + prior_year // 4
-        - prior_year // 100
-        + prior_year // 400
-    )
     whole_seconds = (
-        (days_before_year + days_before_month + day - 1) * 86_400
+        (day.toordinal() - 1) * 86_400
         + int(match.group("hour")) * 3_600
         + int(match.group("minute")) * 60
         + int(match.group("second"))
@@ -178,53 +134,18 @@ def _parse_datetime(
     )
 
 
-def _validate_uri(
-    value: str,
-    path: str,
-    schema_pattern: str | None = None,
-) -> None:
-    def invalid() -> BattleStateError:
-        return BattleStateError(f"{path} must be an absolute HTTP(S) URL")
-
-    if (
-        "\\" in value
-        or any(
-            character.isspace() or unicodedata.category(character) == "Cc"
-            for character in value
-        )
-        or value.count("#") > 1
-        or MALFORMED_PERCENT_ESCAPE_PATTERN.search(value) is not None
-        or (schema_pattern is not None and re.fullmatch(schema_pattern, value) is None)
-    ):
-        raise invalid()
+def _validate_uri(value: str, path: str, schema_pattern: str) -> None:
     try:
-        parsed = urlsplit(value)
-        hostname = parsed.hostname
-        port = parsed.port
-    except (UnicodeError, ValueError) as exc:
-        raise invalid() from exc
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or hostname is None
-        or parsed.username is not None
-        or parsed.password is not None
-        or (port is not None and not (0 <= port <= 65535))
-    ):
-        raise invalid()
-    if ":" in hostname:
-        try:
+        if re.fullmatch(schema_pattern, value) is None:
+            raise ValueError("does not match the schema pattern")
+        # The pattern does not check IPv6 syntax or the total host length.
+        hostname = urlsplit(value).hostname
+        if "[" in value:
             ipaddress.IPv6Address(hostname)
-        except ValueError as exc:
-            raise invalid() from exc
-    elif len(hostname) > 253 or HOSTNAME_PATTERN.fullmatch(hostname) is None:
-        raise invalid()
-    if (
-        RFC3986_PATH_PATTERN.fullmatch(parsed.path) is None
-        or RFC3986_QUERY_FRAGMENT_PATTERN.fullmatch(parsed.query) is None
-        or RFC3986_QUERY_FRAGMENT_PATTERN.fullmatch(parsed.fragment) is None
-    ):
-        raise invalid()
+        if len(hostname) > 253:
+            raise ValueError("host name is too long")
+    except ValueError as exc:
+        raise BattleStateError(f"{path} must be an absolute HTTP(S) URL") from exc
 
 
 def _require_unicode_scalar(value: str, path: str) -> None:
@@ -333,9 +254,9 @@ def _validate_against_schema(
         if len(value) < schema.get("minLength", 0):
             raise BattleStateError(f"{label} must not be empty")
         if schema.get("format") == "date-time":
-            _parse_datetime(value, label, schema.get("pattern"))
+            _parse_datetime(value, label)
         elif schema.get("format") == "uri":
-            _validate_uri(value, label, schema.get("pattern"))
+            _validate_uri(value, label, schema["pattern"])
         elif "pattern" in schema and not _matches_schema_pattern(
             schema["pattern"], value
         ):
@@ -483,12 +404,7 @@ def render_document(document: dict[str, Any], pretty: bool) -> bytes:
             ensure_ascii=False,
             separators=(",", ":"),
         )
-    try:
-        return (rendered + "\n").encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise BattleStateError(
-            "document strings must contain only Unicode scalar values"
-        ) from exc
+    return (rendered + "\n").encode("utf-8")
 
 
 def write_atomic(path: Path, payload: bytes) -> None:

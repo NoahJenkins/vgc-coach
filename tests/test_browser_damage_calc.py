@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 
 MODULE_PATH = pathlib.Path(__file__).resolve().parents[1] / "tools" / "browser_damage_calc.py"
@@ -23,6 +24,11 @@ def load_module():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def decode_calc_url(url):
+    query = parse_qs(urlparse(url).query)
+    return {key: json.loads(base64.b64decode(value[0])) for key, value in query.items()}
 
 
 class BrowserDamageCalcTests(unittest.TestCase):
@@ -61,14 +67,14 @@ class BrowserDamageCalcTests(unittest.TestCase):
     def test_complete_damage_request_is_exact_eligible(self):
         request = self.module.parse_request(self.sample_request())
 
-        self.assertTrue(self.module.is_exact_eligible(request))
+        self.assertEqual(self.module.validation_errors(request), [])
         self.assertEqual(request.calc_type, "survival")
 
     def test_url_encoding_places_requested_move_first(self):
         request = self.module.parse_request(self.sample_request())
 
         url = self.module.build_calc_url(request)
-        parsed = self.module.decode_calc_url(url)
+        parsed = decode_calc_url(url)
 
         self.assertEqual(parsed["attSet"]["name"], "Pelipper")
         self.assertEqual(parsed["attSet"]["set"]["moves"][0], "Hurricane")
@@ -90,7 +96,7 @@ class BrowserDamageCalcTests(unittest.TestCase):
             return self.module.run_from_payload(payload), commands
 
     def encoded_sets(self, result):
-        return self.module.decode_calc_url(result["assumptions_used"]["calc_url"])
+        return decode_calc_url(result["assumptions_used"]["calc_url"])
 
     def test_short_and_long_stat_names_reach_the_page(self):
         payload = self.sample_request()
@@ -283,34 +289,6 @@ globalThis.document = { querySelectorAll: (query) => (query.startsWith('.panel')
         self.assertEqual(result.site, "pikalytics")
         self.assertIn("selector drift", result.failure_reason)
 
-    def test_extracted_result_preserves_assumptions(self):
-        request = self.module.parse_request(self.sample_request())
-
-        def successful_runner(_request):
-            return self.module.CalcResult(
-                status="exact",
-                backend="agent-browser",
-                site="pikalytics",
-                numeric_result={
-                    "damage": "145-171 (92.3 - 108.9%)",
-                    "ko_chance": "50% chance to OHKO",
-                    "summary": "252+ SpA Pelipper Hurricane vs. 252 HP / 116 SpD Charizard in Rain: 145-171 (92.3 - 108.9%) -- 50% chance to OHKO",
-                },
-                assumptions_used={
-                    "weather": "Rain",
-                    "format": "Doubles",
-                    "move": "Hurricane",
-                },
-                retrieval_timestamp="2026-04-20T14:00:00Z",
-                failure_reason=None,
-            )
-
-        result = self.module.execute_exact_calc(request, runner=successful_runner)
-
-        self.assertEqual(result.status, "exact")
-        self.assertEqual(result.numeric_result["ko_chance"], "50% chance to OHKO")
-        self.assertEqual(result.assumptions_used["weather"], "Rain")
-
     def fake_agent_browser(self, directory, body):
         executable = pathlib.Path(directory) / "agent-browser"
         executable.write_text(f"#!{sys.executable}\n" + body)
@@ -490,21 +468,10 @@ globalThis.document = { querySelectorAll: (query) => (query.startsWith('.panel')
         self.assertIn("posix", result.failure_reason.lower())
 
     def test_oversized_extracted_remote_text_returns_clear_fallback(self):
-        request = self.module.parse_request(self.sample_request())
         oversized = json.dumps({"summary": "remote" * 100})
-        responses = iter(["", "", APPLIED, "", oversized, ""])
 
-        with mock.patch.object(
-            self.module,
-            "_run_agent_browser_command",
-            side_effect=lambda *_args, **_kwargs: next(responses),
-        ), mock.patch.object(
-            self.module, "MAX_EXTRACTED_TEXT_BYTES", 128, create=True
-        ):
-            result = self.module.execute_exact_calc(
-                request,
-                runner=self.module.run_agent_browser_backend,
-            )
+        with mock.patch.object(self.module, "MAX_EXTRACTED_TEXT_BYTES", 128):
+            result = self._fallback_for_extracted(oversized)
 
         self.assertEqual(result.status, "fallback")
         self.assertIn("extracted calc text exceeded", result.failure_reason.lower())
@@ -552,11 +519,14 @@ globalThis.document = { querySelectorAll: (query) => (query.startsWith('.panel')
             "_run_agent_browser_command",
             side_effect=lambda *_args, **_kwargs: next(responses),
         ):
-            result = self.module.run_agent_browser_backend(request)
+            result = self.module.execute_exact_calc(
+                request, runner=self.module.run_agent_browser_backend
+            )
 
         self.assertEqual(result.status, "exact")
         self.assertEqual(result.numeric_result["damage"], "145-171 (92.3 - 108.9%)")
         self.assertEqual(result.numeric_result["ko_chance"], "50% chance to OHKO")
+        self.assertEqual(result.assumptions_used["field"]["weather"], "Rain")
 
     def test_speed_request_remains_blocked_without_invoking_browser(self):
         payload = self.sample_request()

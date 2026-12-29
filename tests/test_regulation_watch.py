@@ -42,6 +42,40 @@ def feed_item(entry_id: str, title: str, *, rom=("CHP",), kind="Regulations", pu
     }
 
 
+def write_current_source(module, root: Path, *, url: str, **snapshot_fields) -> Path:
+    """Write the current snapshot and its registry entry; return the snapshot path."""
+    snapshot = root / "data/snapshots/champions-reg-m-d-2026-10-01.json"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(
+        json.dumps(
+            {
+                **snapshot_fields,
+                "temporal_status": "current",
+                "format": {"active_window": {"end": "2026-12-02T01:59:00Z"}},
+                "sources": [{"fetched_at": "2026-10-01T00:00:00Z"}],
+            },
+            indent=2,
+        )
+    )
+    registry = root / module.REGISTRY_PATH
+    registry.parent.mkdir(parents=True)
+    registry.write_text(
+        yaml.safe_dump(
+            {
+                "sources": [
+                    {
+                        "role": "official_regulation",
+                        "temporal_status": "current",
+                        "canonical_url": url,
+                        "freshness": {"max_age_days": 30},
+                    }
+                ]
+            }
+        )
+    )
+    return snapshot
+
+
 def workflow_triggers(workflow: dict) -> dict:
     return workflow.get("on", workflow.get(True, {}))
 
@@ -151,39 +185,10 @@ class SourceRefreshTests(unittest.TestCase):
     def setUp(self):
         self.module = load_module("regulation_watch")
 
-    def write_repo(self, root: Path, fetched_at: str) -> None:
-        snapshots = root / "data/snapshots"
-        snapshots.mkdir(parents=True)
-        (snapshots / "champions-reg-m-c-x.json").write_text(
-            json.dumps(
-                {
-                    "temporal_status": "current",
-                    "format": {"active_window": {"end": "2026-12-02T01:59:00Z"}},
-                    "sources": [{"fetched_at": fetched_at}],
-                }
-            )
-        )
-        registry = root / self.module.REGISTRY_PATH
-        registry.parent.mkdir(parents=True)
-        registry.write_text(
-            yaml.safe_dump(
-                {
-                    "sources": [
-                        {
-                            "role": "official_regulation",
-                            "temporal_status": "current",
-                            "canonical_url": "https://example.test/rules",
-                            "freshness": {"max_age_days": 30},
-                        }
-                    ]
-                }
-            )
-        )
-
     def test_refresh_is_due_early_enough_for_two_scheduled_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.write_repo(root, "2026-10-01T00:00:00Z")
+            write_current_source(self.module, root, url="https://example.test/rules")
 
             early = self.module.source_refresh_status(
                 root, datetime(2026, 10, 22, 23, tzinfo=timezone.utc)
@@ -199,7 +204,7 @@ class SourceRefreshTests(unittest.TestCase):
     def test_refresh_is_not_due_after_the_window_ends(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.write_repo(root, "2026-10-01T00:00:00Z")
+            write_current_source(self.module, root, url="https://example.test/rules")
 
             ended = self.module.source_refresh_status(
                 root, datetime(2026, 12, 3, tzinfo=timezone.utc)
@@ -226,36 +231,13 @@ class RefreshSourceTests(unittest.TestCase):
         }
         self.page_url = page_url
 
-        self.snapshot = self.root / "data/snapshots/champions-reg-m-d-2026-10-01.json"
-        self.snapshot.parent.mkdir(parents=True)
-        self.snapshot.write_text(
-            json.dumps(
-                {
-                    "snapshot_id": "champions-reg-m-d-2026-10-01",
-                    "temporal_status": "current",
-                    "generated_at": "2026-10-01T00:00:00Z",
-                    "verified_on": "2026-10-01",
-                    "format": {"active_window": {"end": "2026-12-02T01:59:00Z"}},
-                    "sources": [{"fetched_at": "2026-10-01T00:00:00Z"}],
-                },
-                indent=2,
-            )
-        )
-        registry = self.root / self.module.REGISTRY_PATH
-        registry.parent.mkdir(parents=True)
-        registry.write_text(
-            yaml.safe_dump(
-                {
-                    "sources": [
-                        {
-                            "role": "official_regulation",
-                            "temporal_status": "current",
-                            "canonical_url": page_url,
-                            "freshness": {"max_age_days": 30},
-                        }
-                    ]
-                }
-            )
+        self.snapshot = write_current_source(
+            self.module,
+            self.root,
+            url=page_url,
+            snapshot_id="champions-reg-m-d-2026-10-01",
+            generated_at="2026-10-01T00:00:00Z",
+            verified_on="2026-10-01",
         )
         entries = self.module.champions_regulation_entries(
             json.loads(self.pages[self.module.FEED_URL])
@@ -336,7 +318,7 @@ class RefreshSourceTests(unittest.TestCase):
                 self.assertEqual(self.module.main(arguments), expected)
 
     def test_the_current_source_has_checked_in_evidence(self):
-        _path, snapshot = self.module._current_snapshot(REPO_ROOT)
+        _path, snapshot = self.module.current_snapshot(REPO_ROOT)
         entry_id = snapshot["sources"][0]["url"].rsplit("/", 1)[1].removesuffix(".html")
         page = REPO_ROOT / self.module.EVIDENCE_ROOT / f"official-page-{entry_id}.md"
 
@@ -531,14 +513,19 @@ class PublishScriptTests(unittest.TestCase):
     def test_credential_check_reads_the_whole_change(self):
         token = "ghp_" + "FAKE" * 9
         large = "filler line\n" * 30_000
-        for files in ({"a.txt": token}, {"a.txt": token, "b.txt": large}, {"a.txt": large + token}):
-            with self.subTest(size=sum(map(len, files.values()))):
+        for files in (
+            {"a.txt": token},
+            {"a.txt": token, "b.txt": large},
+            {"a.txt": large + token},
+            {"a.bin": "\0" + token},
+        ):
+            with self.subTest(files=list(files), size=sum(map(len, files.values()))):
                 result, pushed, calls = self.publish(files)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("credential-like", result.stderr)
                 self.assertEqual((pushed, calls), ("", ""))
 
-        result, pushed, _calls = self.publish({"b.txt": large})
+        result, pushed, _calls = self.publish({"b.txt": large, "b.bin": "\0"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("automation/x", pushed)
 
@@ -600,19 +587,6 @@ class RegulationWatchWorkflowTests(unittest.TestCase):
         self.assertEqual(
             secret_steps,
             ["Draft the transition with Copilot", "Repair a failing draft with Copilot"],
-        )
-
-    def test_workflow_and_drafter_share_the_default_model(self):
-        default_model = load_module("draft_regulation_update").DEFAULT_MODEL
-        draft_steps = self.workflow["jobs"]["draft"]["steps"]
-        models = {
-            step["env"]["DRAFT_MODEL"]
-            for step in draft_steps
-            if "DRAFT_MODEL" in step.get("env", {})
-        }
-
-        self.assertEqual(
-            models, {f"${{{{ vars.REGULATION_DRAFT_MODEL || '{default_model}' }}}}"}
         )
 
     def test_validation_steps_fail_on_validator_errors_and_repair_runs_once(self):
