@@ -92,7 +92,7 @@ export function renderPage(now = Date.now()): string {
       </div>
     </header>
 
-    <main id="main-content">
+    <main id="main-content" hidden>
       <section class="hero section">
         <div class="hero-copy">
           <div class="eyebrow">Pokemon Champions prep room</div>
