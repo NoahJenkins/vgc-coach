@@ -512,9 +512,7 @@ export function renderPage(now = Date.now()): string {
             <div class="timeline-copy">
               <h3>${step.title}</h3>
               <p>${step.body}</p>
-              ${step.isCode
-                ? html`<pre>${step.code}</pre>`
-                : html`<p class="timeline-examples">${step.code}</p>`}
+              <p class="timeline-examples">${step.code}</p>
             </div>
           </article>
         `)}

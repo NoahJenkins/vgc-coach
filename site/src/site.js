@@ -14,16 +14,17 @@ function setTheme(theme) {
     "aria-label",
     `Switch to ${theme === "dark" ? "light" : "dark"} mode`,
   );
-  try {
-    localStorage.setItem("vgc-coach-theme", theme);
-  } catch {
-    // Not persisting the theme is fine when storage is blocked.
-  }
 }
 
 setTheme(root.dataset.theme);
 themeToggle.addEventListener("click", () => {
   setTheme(root.dataset.theme === "dark" ? "light" : "dark");
+  // Save only a choice, so other visitors keep following their system theme.
+  try {
+    localStorage.setItem("vgc-coach-theme", root.dataset.theme);
+  } catch {
+    // Not persisting the theme is fine when storage is blocked.
+  }
 });
 
 // Mobile navigation

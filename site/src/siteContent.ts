@@ -282,7 +282,6 @@ export const gettingStartedSteps = [
     title: "Ask a real coaching question",
     body: "The fastest way to understand what it can do is to ask a real question.",
     code: "\"Build me a Pokemon Champions team around Mega Blastoise.\"\n\"Plan my leads into common rain teams.\"",
-    isCode: false,
   },
 ];
 
