@@ -10,6 +10,10 @@ name: review-gate
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  # The software factory reviews its own changes and signs off the exact commit
+  # with a review by its App. The gate accepts that instead of asking Codex again.
+  pull_request_review:
+    types: [submitted]
   schedule:
     - cron: "23 9 * * *"
   workflow_dispatch:
@@ -28,19 +32,23 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository &&
         ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
           github.event.label.name == 'needs-review')) ||
+      (github.event_name == 'pull_request_review' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.review.user.login == 'noahjenkins-software-factory[bot]') ||
       (github.event_name == 'workflow_dispatch' && inputs.pr != '')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     concurrency:
       group: review-gate-${{ github.event.pull_request.number || inputs.pr }}
-      cancel-in-progress: true
+      # A sign-off waits for a running gate. Cancelling it would leave a failed check.
+      cancel-in-progress: ${{ github.event_name != 'pull_request_review' }}
     permissions:
       contents: read
       pull-requests: write
       issues: write
       statuses: write
     steps:
-      - uses: NoahJenkins/.github@7f1c2713659076b8e33816c9f84cdc93529f1ae0 # v1.6.2
+      - uses: NoahJenkins/.github@db733f6704db2944ccb9351c7157c282e62a65dd # v1.7.0
         with:
           mode: gate
           pr-number: ${{ github.event.pull_request.number || inputs.pr }}
@@ -62,7 +70,7 @@ jobs:
       statuses: write
       actions: write
     steps:
-      - uses: NoahJenkins/.github@7f1c2713659076b8e33816c9f84cdc93529f1ae0 # v1.6.2
+      - uses: NoahJenkins/.github@db733f6704db2944ccb9351c7157c282e62a65dd # v1.7.0
         with:
           mode: sweep
           github-token: ${{ github.token }}
