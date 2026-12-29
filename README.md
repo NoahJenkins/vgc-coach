@@ -104,7 +104,7 @@ This repo does not have a root application package to install for contributor/so
 
 - `git` to clone the repository
 - a supported AI tool such as Codex, Claude Code, or OpenCode
-- `python3` to install the Codex package, run the repository checks, and use the optional exact-calc helper at `tools/browser_damage_calc.py`; on Debian and Ubuntu, also install `python3-venv` for the checks
+- `python3` 3.11 or newer to install the Codex package, run the repository checks, and use the optional exact-calc helper at `tools/browser_damage_calc.py`; on Debian and Ubuntu, also install `python3-venv` for the checks; on macOS, the built-in `/usr/bin/python3` is too old for the checks, so install a newer one, for example from [python.org](https://www.python.org/downloads/macos/) or Homebrew
 - Node 24 or newer, only for site work and the full `python3 tools/validate.py` run
 
 ## Optional Setup

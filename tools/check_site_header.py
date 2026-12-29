@@ -183,8 +183,10 @@ def find_browser() -> str | None:
         if path := shutil.which(name):
             return path
     mac = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-    playwright = Path.home() / ".cache/ms-playwright"
-    found = [mac, *sorted(playwright.glob("chromium_headless_shell-*/*/chrome-headless-shell"))]
+    found = [mac]
+    for cache in (".cache", "Library/Caches"):  # Linux, macOS
+        playwright = Path.home() / cache / "ms-playwright"
+        found += sorted(playwright.glob("chromium_headless_shell-*/*/chrome-headless-shell"))
     return next((str(path) for path in reversed(found) if path.is_file()), None)
 
 
@@ -230,11 +232,13 @@ def measure(browser: str, dist: Path) -> list[str]:
     ):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         # The browser opens only this local page, and its sandbox does not start on every CI host.
+        # Without a mock keychain, Chrome on macOS can wait forever for access to the real one.
         process = subprocess.Popen(
             [
                 browser, "--headless", "--no-sandbox", "--disable-gpu",
-                "--no-first-run", f"--user-data-dir={profile}", "--window-size=1600,900",
-                "--remote-debugging-port=0", f"http://127.0.0.1:{server.server_port}/check",
+                "--no-first-run", "--use-mock-keychain", f"--user-data-dir={profile}",
+                "--window-size=1600,900", "--remote-debugging-port=0",
+                f"http://127.0.0.1:{server.server_port}/check",
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
