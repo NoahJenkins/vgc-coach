@@ -43,7 +43,7 @@ python3 -m http.server 4173 --directory site/dist
 
 After a build, `python3 tools/check_site_header.py` measures the header in headless Chrome or Chromium at phone, tablet, and desktop widths. Set `CHROME_PATH` if it does not find your browser. Without a browser, the check is skipped locally and fails in CI.
 
-Page markup lives in `site/src/page.ts`, copy in `site/src/siteContent.ts`, and browser behavior in `site/src/site.js`.
+Page markup lives in `site/src/page.ts`, copy in `site/src/siteContent.ts`, and browser behavior in `site/src/site.js`. The starting theme and the menu button are in `site/public/theme.js`, which runs before the first paint.
 
 ## Repo Rules That Matter
 

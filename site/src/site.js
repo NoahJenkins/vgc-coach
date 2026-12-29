@@ -1,5 +1,5 @@
 // Progressive enhancement for the prebuilt page. theme.js has already set
-// data-theme on <html> before first paint.
+// data-theme on <html> before first paint, and it also runs the menu button.
 const find = (selector, root = document) => root.querySelector(selector);
 const findAll = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -26,26 +26,6 @@ themeToggle.addEventListener("click", () => {
     // Not persisting the theme is fine when storage is blocked.
   }
 });
-
-// Collapsed navigation (phones, tablets, and small laptops)
-const menuToggle = find(".header-menu-toggle");
-const navShell = find(".site-nav-shell");
-
-function setMenuOpen(isOpen) {
-  navShell.dataset.open = String(isOpen);
-  menuToggle.setAttribute("aria-expanded", String(isOpen));
-  find("[data-menu-label]", menuToggle).textContent = isOpen ? "Close" : "Menu";
-}
-
-menuToggle.addEventListener("click", () => {
-  setMenuOpen(navShell.dataset.open !== "true");
-});
-navShell.addEventListener("click", (event) => {
-  if (event.target.closest("a")) {
-    setMenuOpen(false);
-  }
-});
-root.dataset.menu = "ready";
 
 // Coaching examples
 const tabs = findAll(".example-tab");

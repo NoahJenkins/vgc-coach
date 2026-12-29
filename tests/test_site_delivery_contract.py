@@ -20,6 +20,7 @@ class SiteDeliveryContractTests(unittest.TestCase):
     def test_user_facing_site_copy_avoids_em_and_en_dashes(self):
         rendered_sources = (
             SITE_ROOT / "src/page.ts",
+            SITE_ROOT / "public/theme.js",
             SITE_ROOT / "src/site.js",
             SITE_ROOT / "src/siteContent.ts",
             SITE_ROOT / "index.html",

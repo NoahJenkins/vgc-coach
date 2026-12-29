@@ -1654,8 +1654,7 @@ pre {
 }
 
 /* The full menu needs about 1335px, plus room for a scrollbar.
-   data-menu is set only while the menu button works (see theme.js). Without it,
-   the links stay visible below the row. */
+   theme.js sets data-menu when the menu button works. Without it, the links stay visible below the row. */
 @media (max-width: 1360px) {
   .site-header {
     grid-template-columns: minmax(0, 1fr) auto auto;

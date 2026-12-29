@@ -13,12 +13,23 @@
   const root = document.documentElement;
   root.dataset.theme = theme;
 
-  // Collapse the menu from the first paint. If site.js did not start by the time
-  // the page has loaded, show the links again, because the menu button is dead.
-  root.dataset.menu = "loading";
-  window.addEventListener("load", () => {
-    if (root.dataset.menu !== "ready") {
-      delete root.dataset.menu;
+  // Collapsed navigation (phones, tablets, and small laptops). It is here, on the
+  // document, so that the menu button works as soon as it is visible. data-menu
+  // tells the CSS that the links can hide behind the button.
+  function setMenuOpen(isOpen) {
+    const menuToggle = document.querySelector(".header-menu-toggle");
+    document.querySelector(".site-nav-shell").dataset.open = String(isOpen);
+    menuToggle.setAttribute("aria-expanded", String(isOpen));
+    menuToggle.querySelector("[data-menu-label]").textContent = isOpen ? "Close" : "Menu";
+  }
+
+  document.addEventListener("click", (event) => {
+    const menuToggle = event.target.closest(".header-menu-toggle");
+    if (menuToggle) {
+      setMenuOpen(menuToggle.getAttribute("aria-expanded") !== "true");
+    } else if (event.target.closest(".site-nav a")) {
+      setMenuOpen(false);
     }
   });
+  root.dataset.menu = "ready";
 })();

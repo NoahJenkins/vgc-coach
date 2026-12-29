@@ -2,7 +2,8 @@
 """Fail when the built site's header does not fit at a supported screen width.
 
 Loads site/dist in headless Chrome or Chromium, for each width and theme, with a
-classic scrollbar and without one, and also with scripts turned off.
+classic scrollbar and without one, and also with scripts turned off
+and while the page is still loading.
 Set CHROME_PATH to choose the browser.
 """
 
@@ -60,6 +61,25 @@ async function checkWithoutScripts(width) {
     if (!shown(link)) fail(`${link.textContent.trim()} is hidden`);
   }
   if (doc.documentElement.scrollWidth > doc.documentElement.clientWidth) fail("the page scrolls sideways");
+  frame.remove();
+}
+
+async function checkWhileLoading(width) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = `width:${width}px;height:400px;border:0`;
+  frame.src = "/loading";
+  let loaded = false;
+  frame.onload = () => (loaded = true);
+  document.body.append(frame);
+  const fail = (text) => problems.push(`${width}px while loading: ${text}`);
+  const find = (selector) => frame.contentDocument.querySelector(selector);
+  while (!find(".site-footer")) await new Promise((resolve) => setTimeout(resolve, 10));
+  const menuButton = find(".header-menu-toggle");
+  if (shown(menuButton)) menuButton.click();
+  for (const link of frame.contentDocument.querySelectorAll(".site-nav a:not(.site-nav-link-external)")) {
+    if (!shown(link)) fail(`${link.textContent.trim()} is hidden`);
+  }
+  if (loaded) fail("the page finished loading, so this check proves nothing");
   frame.remove();
 }
 
@@ -148,6 +168,7 @@ try {
     }
   }
   for (const width of WIDTHS) await checkWithoutScripts(width);
+  for (const width of [390, 768, 1280, 1440]) await checkWhileLoading(width);
 } catch (error) {
   problems.push(`the check stopped: ${error.stack}`);
 }
@@ -177,9 +198,17 @@ def measure(browser: str, dist: Path) -> list[str]:
             super().__init__(*args, directory=str(dist))
 
         def do_GET(self):
-            if self.path != "/check":
+            if self.path == "/never":
+                done.wait(TIMEOUT_SECONDS)
+                return None
+            if self.path == "/check":
+                page = HARNESS.replace("__WIDTHS__", json.dumps(WIDTHS)).encode()
+            elif self.path == "/loading":
+                # The page before site.js arrives, and with another script that hangs.
+                page = (dist / "index.html").read_bytes()
+                page = page.replace(b"/assets/site.js", b"/never")
+            else:
                 return super().do_GET()
-            page = HARNESS.replace("__WIDTHS__", json.dumps(WIDTHS)).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(page)))
@@ -239,7 +268,7 @@ def main(repo_root: Path = REPO_ROOT) -> int:
             print(f"- {problem}")
         return 1
     print(f"Header fits at {len(WIDTHS)} widths from {WIDTHS[0]} to {WIDTHS[-1]}px, light and dark, "
-          "with and without a scrollbar, and its links stay visible without scripts.")
+          "with and without a scrollbar, and its links work without scripts and while loading.")
     return 0
 
 
