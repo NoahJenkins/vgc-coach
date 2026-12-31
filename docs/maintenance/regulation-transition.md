@@ -74,7 +74,20 @@ Do not hand-edit `plugins/`, `docs/skills/shared/references/live-source-map.md`,
 ## 4. Ship The Transition
 
 - Open a dedicated pull request. Do not push format changes onto a Dependabot branch.
-- After merge, bump `VERSION`, run `python3 tools/build_plugins.py build` and `python3 tools/build_plugins.py update-release-notes`, and merge that. Then run the `Plugin Release` workflow by hand from `main`; plugin releases never start on their own. Installed plugins update only when the version changes.
+- After merge, prepare the plugin release in a second pull request:
+  1. Set the new version in `VERSION`.
+  2. In `tools/plugin_manifest.json`, update `release_notes`: set `date` to the release date (`YYYY-MM-DD`) and replace the `summary` list with the changes in this version. Do this before you generate the notes. No check catches old notes, and the release workflow publishes them as the GitHub release text.
+  3. Regenerate and validate:
+
+     ```bash
+     python3 tools/build_plugins.py build
+     python3 tools/build_plugins.py update-release-notes
+     python3 tools/generate_site_trust_data.py build
+     python3 tools/validate.py
+     ```
+
+  4. Check that `RELEASE_NOTES.md` shows the new version, date, and summary, then merge.
+- Then run the `Plugin Release` workflow by hand from `main`; plugin releases never start on their own. Installed plugins update only when the version changes.
 
 ## 5. Between Transitions
 
