@@ -66,6 +66,8 @@ python3 tools/validate.py
 
 The default scope runs every Python test, checks the rendered source registry, checks generated plugin drift, builds the production site, and measures its header. For focused CI-equivalent runs, use `python3 tools/validate.py --scope core` or `python3 tools/validate.py --scope site`.
 
+Tests run on contributors' machines and in the release workflow, which can write to the repository. A test must not run commands or arguments that it reads from a document: compare the text with a fixed list and run the list. A test that writes to a copy of the repository must refuse symlinks in that copy before the first write.
+
 If your change affects skill behavior, validate it against the relevant fixed eval cases and rubric:
 
 - fixtures: `data/fixtures/evals/`
