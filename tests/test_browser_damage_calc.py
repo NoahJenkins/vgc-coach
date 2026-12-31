@@ -445,6 +445,32 @@ globalThis.document = { querySelectorAll: (query) => (query.startsWith('.panel')
         self.assertEqual(result.status, "fallback")
         self.assertIn("timed out", result.failure_reason.lower())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group regression")
+    def test_termination_accepts_a_group_that_exited_but_is_not_reaped(self):
+        process = subprocess.Popen(["/bin/sh", "-c", "exit 0"], start_new_session=True)
+        self.addCleanup(process.wait)
+
+        # macOS refuses to signal such a group. Do the same on every platform.
+        def killpg(_group, _signal):
+            raise PermissionError if process.returncode is None else ProcessLookupError
+
+        with mock.patch.object(self.module.os, "killpg", killpg):
+            self.module._terminate_bounded(process, process.pid)
+
+        self.assertEqual(process.returncode, 0)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group regression")
+    def test_termination_reports_a_group_that_it_may_not_signal(self):
+        process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+
+        with mock.patch.object(
+            self.module.os, "killpg", side_effect=PermissionError
+        ), mock.patch.object(self.module, "PROCESS_TERMINATE_GRACE_SECONDS", 0.05):
+            with self.assertRaisesRegex(self.module.BrowserCalcError, "survived"):
+                self.module._terminate_bounded(process, process.pid)
+
     def test_non_posix_platform_fails_closed_before_process_start(self):
         request = self.module.parse_request(self.sample_request())
 

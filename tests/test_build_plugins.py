@@ -3,6 +3,7 @@ import importlib.util
 import json
 import pathlib
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -91,17 +92,32 @@ class BuildPluginsTests(unittest.TestCase):
                 self.assertGreater(tuple(map(int, version.split("."))), (0, 3, 0))
                 self.assertEqual(version, versions["VERSION"])
 
-    def test_claude_package_contains_the_current_legality_note(self):
+    def test_update_from_0_3_0_installs_the_current_legality_note(self):
+        # Claude Code keeps one installed copy for each version, and an update
+        # copies the package only when that version is not installed yet.
         root = self.module.ROOT
+        package = root / "plugins/vgc-coach-claude"
+        references = "docs/skills/shared/references"
+        cache = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        released = cache / "0.3.0" / references
+        released.mkdir(parents=True)
+        for regulation in ("m-a", "m-c"):  # the notes that v0.3.0 shipped
+            (released / f"champions-reg-{regulation}-legality.md").write_text("0.3.0\n")
+
+        version = json.loads((package / ".claude-plugin/plugin.json").read_text())["version"]
+        installed = cache / version
+        if not installed.exists():
+            shutil.copytree(package, installed)
+
         snapshots = [
             json.loads(path.read_text()) for path in (root / "data/snapshots").glob("*.json")
         ]
         (current,) = [s for s in snapshots if s["temporal_status"] == "current"]
         name = current["format"]["regulation_id"].replace("regulation-", "champions-reg-")
-        note = f"docs/skills/shared/references/{name}-legality.md"
-        packaged = (root / "plugins/vgc-coach-claude" / note).read_text()
-        self.assertIn("temporal_status: current", packaged)
-        self.assertEqual(packaged, (root / note).read_text())
+        note = f"{references}/{name}-legality.md"
+        self.assertIn(note, [str(p.relative_to(installed)) for p in installed.rglob("*.md")])
+        self.assertEqual((installed / note).read_text(), (root / note).read_text())
+        self.assertFalse((installed / references / "champions-reg-m-c-legality.md").exists())
 
     def test_first_release_notes_entry_names_a_regulation_with_its_window(self):
         # The entry can trail the current snapshot: a regulation transition

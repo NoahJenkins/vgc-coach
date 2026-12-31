@@ -66,6 +66,8 @@ python3 tools/validate.py
 
 The default scope runs every Python test, checks the rendered source registry, checks generated plugin drift, builds the production site, and measures its header. For focused CI-equivalent runs, use `python3 tools/validate.py --scope core` or `python3 tools/validate.py --scope site`.
 
+When you add a regression test, take only the fix out for a moment, run the test, and see it fail for the reported reason. A test that also passes on the old code does not prove the fix.
+
 If your change affects skill behavior, validate it against the relevant fixed eval cases and rubric:
 
 - fixtures: `data/fixtures/evals/`

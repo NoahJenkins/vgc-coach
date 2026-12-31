@@ -350,12 +350,11 @@ def _process_group_exists(process_group_id: int) -> bool:
 def _signal_process_group(process_group_id: int, sig: int) -> None:
     try:
         os.killpg(process_group_id, sig)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
+        # macOS also refuses a group whose processes all exited but are not
+        # reaped yet. The caller waits for the group to disappear and fails if
+        # it does not, so a real refusal is still reported.
         return
-    except PermissionError as exc:
-        raise BrowserCalcError(
-            f"Cannot signal agent-browser process group {process_group_id}: {exc}"
-        ) from exc
 
 
 def _wait_for_process_group_exit(
