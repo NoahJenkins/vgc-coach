@@ -8,6 +8,7 @@ import ast
 import filecmp
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -41,7 +42,11 @@ def load_manifest() -> dict:
 
 def load_version() -> str:
     _prewalk_source_tree(VERSION_PATH)
-    return VERSION_PATH.read_text().strip()
+    version = VERSION_PATH.read_text().strip()
+    # Installers use the version as a folder name, and releases as a tag.
+    if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", version):
+        raise ValueError("VERSION must be three numbers separated by dots, such as 1.2.3")
+    return version
 
 
 def validate_relative_posix_path(value: object, field: str) -> str:

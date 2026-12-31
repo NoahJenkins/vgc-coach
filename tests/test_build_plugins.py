@@ -1,9 +1,9 @@
 import copy
 import importlib.util
 import json
+import os
 import pathlib
 import re
-import shutil
 import sys
 import tempfile
 import unittest
@@ -71,14 +71,33 @@ class BuildPluginsTests(unittest.TestCase):
 
         self.assertEqual(generated["version"], self.module.load_version())
 
-    def test_shipped_versions_are_newer_than_the_regulation_m_c_release(self):
+    def test_version_must_be_three_dotted_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp).resolve() / "VERSION"
+            with mock.patch.object(self.module, "ROOT", path.parent), mock.patch.object(
+                self.module, "VERSION_PATH", path
+            ):
+                for valid in ("0.4.0", "1.0.0", "10.20.30"):
+                    path.write_text(f"{valid}\n")
+                    self.assertEqual(self.module.load_version(), valid)
+                for invalid in (
+                    "", "1.2", "1.2.3.4", "01.2.3", "v1.2.3", "1.2.x", "1..3", "1.2.3\n4.5.6",
+                    "/tmp/plugin", "../1.2.3", "1.2.3/../..", "1.2.\u0663",
+                ):
+                    with self.subTest(invalid):
+                        path.write_text(invalid, encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, "VERSION must be"):
+                            self.module.load_version()
+
+    # The next three tests read the fresh build, not the checked-in packages,
+    # which could hold a link or an unsafe path. The drift check in
+    # tools/validate.py proves that both are the same.
+    def test_built_versions_are_newer_than_the_regulation_m_c_release(self):
         # Installed plugins update only when the version changes, and 0.3.0
         # shipped the Regulation M-C package.
-        root = self.module.ROOT
-        read = lambda path: json.loads((root / path).read_text())
+        read = lambda path: json.loads((self.built_root / path).read_text())
         marketplace = read(".claude-plugin/marketplace.json")
         versions = {
-            "VERSION": (root / "VERSION").read_text().strip(),
             "Claude marketplace": marketplace["metadata"]["version"],
             **{f"marketplace entry {p['name']}": p["version"] for p in marketplace["plugins"]},
             "package.json": read("package.json")["version"],
@@ -87,45 +106,40 @@ class BuildPluginsTests(unittest.TestCase):
                 for plugin in self.module.load_manifest()["plugins"]
             },
         }
+        released = self.module.load_version()
+        self.assertGreater(tuple(map(int, released.split("."))), (0, 3, 0))
         for name, version in versions.items():
             with self.subTest(name):
-                self.assertGreater(tuple(map(int, version.split("."))), (0, 3, 0))
-                self.assertEqual(version, versions["VERSION"])
+                self.assertEqual(version, released)
+
+    def read_snapshots(self):
+        folder = self.module.ROOT / "data" / "snapshots"
+        self.module._prewalk_source_tree(folder)  # refuses links
+        return [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))]
 
     def test_update_from_0_3_0_installs_the_current_legality_note(self):
         # Claude Code keeps one installed copy for each version, and an update
-        # copies the package only when that version is not installed yet.
-        root = self.module.ROOT
-        package = root / "plugins/vgc-coach-claude"
-        references = "docs/skills/shared/references"
-        cache = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        released = cache / "0.3.0" / references
-        released.mkdir(parents=True)
-        for regulation in ("m-a", "m-c"):  # the notes that v0.3.0 shipped
-            (released / f"champions-reg-{regulation}-legality.md").write_text("0.3.0\n")
+        # installs the package only when that version is not installed yet.
+        installed = {"0.3.0": {"champions-reg-m-a-legality.md", "champions-reg-m-c-legality.md"}}
+        package = self.built_root / "plugins" / "vgc-coach-claude"
+        packaged = {path.name for path in package.rglob("champions-reg-*-legality.md")}
+        version = json.loads((package / ".claude-plugin" / "plugin.json").read_text())["version"]
+        notes = installed.setdefault(version, packaged)
 
-        version = json.loads((package / ".claude-plugin/plugin.json").read_text())["version"]
-        installed = cache / version
-        if not installed.exists():
-            shutil.copytree(package, installed)
-
-        snapshots = [
-            json.loads(path.read_text()) for path in (root / "data/snapshots").glob("*.json")
-        ]
-        (current,) = [s for s in snapshots if s["temporal_status"] == "current"]
-        name = current["format"]["regulation_id"].replace("regulation-", "champions-reg-")
-        note = f"{references}/{name}-legality.md"
-        self.assertIn(note, [str(p.relative_to(installed)) for p in installed.rglob("*.md")])
-        self.assertEqual((installed / note).read_text(), (root / note).read_text())
-        self.assertFalse((installed / references / "champions-reg-m-c-legality.md").exists())
+        (current,) = [s for s in self.read_snapshots() if s["temporal_status"] == "current"]
+        regulation = current["format"]["regulation_id"].removeprefix("regulation-")
+        self.assertIn(f"champions-reg-{regulation}-legality.md", notes)
+        self.assertNotIn("champions-reg-m-c-legality.md", notes)
 
     def test_first_release_notes_entry_names_a_regulation_with_its_window(self):
         # The entry can trail the current snapshot: a regulation transition
         # merges before the version bump that releases it.
-        root = self.module.ROOT
-        entry = (root / "RELEASE_NOTES.md").read_text().split("\n## ")[1]
-        version, date = entry.splitlines()[0].split(" - ")
-        self.assertEqual(version, self.module.load_version())
+        version = self.module.load_version()
+        notes = self.module.render_release_notes(self.module.load_manifest(), version)
+        entry = notes.split("\n## ")[1]
+        title, date = entry.splitlines()[0].split(" - ")
+        self.assertEqual(title, version)
+        self.assertRegex(date, r"^\d{4}-\d{2}-\d{2}$")
         self.assertGreater(date, "2026-12-23")
 
         stated = re.search(
@@ -133,11 +147,33 @@ class BuildPluginsTests(unittest.TestCase):
         )
         self.assertIsNotNone(stated)
         regulation, start, end = stated.groups()
-        (snapshot,) = (root / "data/snapshots").glob(f"champions-reg-{regulation.lower()}-*.json")
-        window = json.loads(snapshot.read_text())["format"]["active_window"]
+        (window,) = [
+            snapshot["format"]["active_window"]
+            for snapshot in self.read_snapshots()
+            if snapshot["format"]["regulation_id"] == f"regulation-{regulation.lower()}"
+        ]
         self.assertEqual(f"{start.replace(' ', 'T')}:00Z", window["start"])
         self.assertEqual(f"{end.replace(' ', 'T')}:00Z", window["end"])
         self.assertGreaterEqual(start, "2026-12-02 02:00")  # Regulation M-D or later
+
+    def test_release_tests_do_not_open_the_checked_in_packages(self):
+        opened = []
+        recording = True
+
+        def record(event, args):
+            if recording and event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
+                opened.append(os.path.abspath(os.fsdecode(args[0])))
+
+        sys.addaudithook(record)  # Python has no way to remove it.
+        try:
+            self.test_built_versions_are_newer_than_the_regulation_m_c_release()
+            self.test_update_from_0_3_0_installs_the_current_legality_note()
+            self.test_first_release_notes_entry_names_a_regulation_with_its_window()
+        finally:
+            recording = False
+        self.assertIn(str(self.module.VERSION_PATH), opened)
+        checked_in = str(self.module.ROOT / "plugins") + os.sep
+        self.assertEqual([path for path in opened if path.startswith(checked_in)], [])
 
     def test_build_copies_docs_and_tools_into_plugin(self):
         root = self.built_root
