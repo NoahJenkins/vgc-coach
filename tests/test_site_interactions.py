@@ -214,7 +214,17 @@ def run_site(scenario: str, **options):
 
 
 class CoachingTabTests(unittest.TestCase):
-    def test_keys_select_a_tab_show_only_its_panel_and_move_focus(self):
+    @staticmethod
+    def state(selected_id: str) -> dict:
+        tab = f"example-tab-{selected_id}"
+        return {
+            "selected": [tab],
+            "tabbable": [tab],
+            "visible": [f"example-panel-{selected_id}"],
+            "focused": tab,
+        }
+
+    def test_clicks_and_keys_select_a_tab_show_only_its_panel_and_move_focus(self):
         # Every key from every tab, so that both ends wrap around.
         result = run_site(
             """
@@ -223,9 +233,10 @@ class CoachingTabTests(unittest.TestCase):
               for (const [from, tab] of tabs.entries()) {
                 await tab.dispatch("click");
                 tab.focus();
+                const clicked = tabState();
                 let prevented = false;
                 await tab.dispatch("keydown", { key, preventDefault: () => { prevented = true; } });
-                presses.push({ key, from, prevented, state: tabState() });
+                presses.push({ key, from, prevented, clicked, state: tabState() });
               }
             }
             return { ids: coachingExamples.map((example) => example.id), presses };
@@ -247,16 +258,8 @@ class CoachingTabTests(unittest.TestCase):
                 "End": count - 1,
             }[key]
             with self.subTest(key=key, start=start):
-                tab = f"example-tab-{ids[expected]}"
-                self.assertEqual(
-                    press["state"],
-                    {
-                        "selected": [tab],
-                        "tabbable": [tab],
-                        "visible": [f"example-panel-{ids[expected]}"],
-                        "focused": tab,
-                    },
-                )
+                self.assertEqual(press["clicked"], self.state(ids[start]))
+                self.assertEqual(press["state"], self.state(ids[expected]))
                 self.assertTrue(press["prevented"])
 
     def test_other_keys_keep_their_default_and_the_selected_tab(self):
@@ -274,56 +277,96 @@ class CoachingTabTests(unittest.TestCase):
 
 
 class PromptCopyTests(unittest.TestCase):
-    def test_copy_writes_the_prompt_and_switching_tabs_restores_the_button(self):
+    COPIED = ["Copied", "Prompt copied to your clipboard."]
+    REJECTED = [
+        "Try copy again",
+        "Copy was blocked. Select the prompt text and copy it manually.",
+    ]
+    IDLE = ["Copy prompt", ""]
+
+    def test_copy_writes_exactly_the_prompt_of_each_panel(self):
         result = run_site(
             """
             const steps = [];
             for (const index of tabs.keys()) {
               await tabs[index].dispatch("click");
-              const before = copyState();
               await copy(index);
-              steps.push({ before, after: copyState() });
+              steps.push(copyState());
             }
-            await tabs[0].dispatch("click");
             return {
               prompts: coachingExamples.map((example) => example.prompt),
               copied,
               steps,
-              end: copyState(),
             };
             """
         )
         prompts = result["prompts"]
-        idle = [["Copy prompt", ""] for _ in prompts]
 
         self.assertEqual(result["copied"], prompts)
         for index, step in enumerate(result["steps"]):
             with self.subTest(panel=index):
-                expected = list(idle)
-                expected[index] = ["Copied", "Prompt copied to your clipboard."]
-                self.assertEqual(step["before"], idle)
-                self.assertEqual(step["after"], expected)
-        self.assertEqual(result["end"], idle)
+                expected = [self.IDLE] * len(prompts)
+                expected[index] = self.COPIED
+                self.assertEqual(step, expected)
+
+    def test_switching_tabs_by_click_or_key_restores_the_copy_button(self):
+        result = run_site(
+            """
+            const last = tabs.length - 1;
+            const switches = [
+              ["click", 0, last], ["click", last, 0],
+              ["ArrowRight", 0, 1], ["ArrowDown", 0, 1], ["End", 0, last],
+              ["ArrowLeft", last, last - 1], ["ArrowUp", last, last - 1], ["Home", last, 0],
+            ];
+            const steps = [];
+            for (const blocked of [false, true]) {
+              for (const [action, from, to] of switches) {
+                await tabs[from].dispatch("click");
+                clipboard.blocked = blocked;
+                await copy(from);
+                const before = copyState()[from];
+                if (action === "click") await tabs[to].dispatch("click");
+                else await tabs[from].dispatch("keydown", { key: action, preventDefault() {} });
+                steps.push({
+                  action, from, blocked, before, after: copyState(),
+                  switched: tabState().selected[0] === tabs[to].getAttribute("id"),
+                });
+              }
+            }
+            return steps;
+            """
+        )
+        self.assertEqual(len(result), 16)
+        for step in result:
+            with self.subTest(action=step["action"], start=step["from"], blocked=step["blocked"]):
+                self.assertEqual(
+                    step["before"], self.REJECTED if step["blocked"] else self.COPIED
+                )
+                self.assertTrue(step["switched"])
+                self.assertEqual(step["after"], [self.IDLE] * len(step["after"]))
 
     def test_rejected_copy_asks_for_a_manual_copy_until_a_retry_works(self):
         result = run_site(
             """
-            clipboard.blocked = true;
-            await copy(0);
-            const rejected = copyState();
-            clipboard.blocked = false;
-            await copy(0);
-            return { rejected, retried: copyState() };
+            const steps = [];
+            for (const index of tabs.keys()) {
+              await tabs[index].dispatch("click");
+              clipboard.blocked = true;
+              await copy(index);
+              const rejected = copyState();
+              clipboard.blocked = false;
+              await copy(index);
+              steps.push({ rejected, retried: copyState() });
+            }
+            return steps;
             """
         )
-        self.assertEqual(
-            result["rejected"][0],
-            [
-                "Try copy again",
-                "Copy was blocked. Select the prompt text and copy it manually.",
-            ],
-        )
-        self.assertEqual(result["retried"][0], ["Copied", "Prompt copied to your clipboard."])
+        for index, step in enumerate(result):
+            with self.subTest(panel=index):
+                for name, message in (("rejected", self.REJECTED), ("retried", self.COPIED)):
+                    expected = [self.IDLE] * len(result)
+                    expected[index] = message
+                    self.assertEqual(step[name], expected)
 
 
 class ThemeToggleTests(unittest.TestCase):
