@@ -2,6 +2,7 @@ import copy
 import importlib.util
 import json
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -68,6 +69,59 @@ class BuildPluginsTests(unittest.TestCase):
         generated = json.loads((self.built_root / "site" / "package.json").read_text())
 
         self.assertEqual(generated["version"], self.module.load_version())
+
+    def test_shipped_versions_are_newer_than_the_regulation_m_c_release(self):
+        # Installed plugins update only when the version changes, and 0.3.0
+        # shipped the Regulation M-C package.
+        root = self.module.ROOT
+        read = lambda path: json.loads((root / path).read_text())
+        marketplace = read(".claude-plugin/marketplace.json")
+        versions = {
+            "VERSION": (root / "VERSION").read_text().strip(),
+            "Claude marketplace": marketplace["metadata"]["version"],
+            **{f"marketplace entry {p['name']}": p["version"] for p in marketplace["plugins"]},
+            "package.json": read("package.json")["version"],
+            **{
+                plugin["name"]: read(f"plugins/{plugin['name']}/{plugin['manifest_path']}")["version"]
+                for plugin in self.module.load_manifest()["plugins"]
+            },
+        }
+        for name, version in versions.items():
+            with self.subTest(name):
+                self.assertGreater(tuple(map(int, version.split("."))), (0, 3, 0))
+                self.assertEqual(version, versions["VERSION"])
+
+    def test_claude_package_contains_the_current_legality_note(self):
+        root = self.module.ROOT
+        snapshots = [
+            json.loads(path.read_text()) for path in (root / "data/snapshots").glob("*.json")
+        ]
+        (current,) = [s for s in snapshots if s["temporal_status"] == "current"]
+        name = current["format"]["regulation_id"].replace("regulation-", "champions-reg-")
+        note = f"docs/skills/shared/references/{name}-legality.md"
+        packaged = (root / "plugins/vgc-coach-claude" / note).read_text()
+        self.assertIn("temporal_status: current", packaged)
+        self.assertEqual(packaged, (root / note).read_text())
+
+    def test_first_release_notes_entry_names_a_regulation_with_its_window(self):
+        # The entry can trail the current snapshot: a regulation transition
+        # merges before the version bump that releases it.
+        root = self.module.ROOT
+        entry = (root / "RELEASE_NOTES.md").read_text().split("\n## ")[1]
+        version, date = entry.splitlines()[0].split(" - ")
+        self.assertEqual(version, self.module.load_version())
+        self.assertGreater(date, "2026-12-23")
+
+        stated = re.search(
+            r"Regulation (M-[A-Z]) \((\S+ \S+) UTC through (\S+ \S+) UTC\)", entry
+        )
+        self.assertIsNotNone(stated)
+        regulation, start, end = stated.groups()
+        (snapshot,) = (root / "data/snapshots").glob(f"champions-reg-{regulation.lower()}-*.json")
+        window = json.loads(snapshot.read_text())["format"]["active_window"]
+        self.assertEqual(f"{start.replace(' ', 'T')}:00Z", window["start"])
+        self.assertEqual(f"{end.replace(' ', 'T')}:00Z", window["end"])
+        self.assertGreaterEqual(start, "2026-12-02 02:00")  # Regulation M-D or later
 
     def test_build_copies_docs_and_tools_into_plugin(self):
         root = self.built_root

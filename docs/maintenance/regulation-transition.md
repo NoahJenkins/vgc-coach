@@ -74,7 +74,7 @@ Do not hand-edit `plugins/`, `docs/skills/shared/references/live-source-map.md`,
 ## 4. Ship The Transition
 
 - Open a dedicated pull request. Do not push format changes onto a Dependabot branch.
-- After merge, bump `VERSION`, run `python3 tools/build_plugins.py build` and `python3 tools/build_plugins.py update-release-notes`, and merge that. Then run the `Plugin Release` workflow by hand from `main`; plugin releases never start on their own. Installed plugins update only when the version changes.
+- After merge, bump `VERSION` and replace the `release_notes` date and summary in `tools/plugin_manifest.json`. Name the packaged regulation and its UTC window in the summary, also in a release between transitions. Run `python3 tools/build_plugins.py build`, `python3 tools/build_plugins.py update-release-notes`, and `python3 tools/generate_site_trust_data.py build`, and merge that. Then run the `Plugin Release` workflow by hand from `main`; plugin releases never start on their own. Installed plugins update only when the version changes.
 
 ## 5. Between Transitions
 
